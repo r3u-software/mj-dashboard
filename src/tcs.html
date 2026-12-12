@@ -106,6 +106,7 @@ mark{background:var(--hl);color:var(--hlink);padding:0 2px;border-radius:3px}
 .cw{grid-column:1/-1;color:var(--warn);padding:1px 0}
 .cw::before{content:"! ";font-weight:700}
 .msg{font-size:12px;color:var(--muted)}
+.banner{display:flex;gap:12px;align-items:center;flex-wrap:wrap;background:var(--warnbg);color:var(--warn);border:1px solid var(--line);border-radius:12px;padding:8px 12px;margin-bottom:8px;font-size:13px}
 td.empty{padding:28px;text-align:center;color:var(--muted)}
 .note{color:var(--muted);font-size:11.5px;margin:8px 4px 0}
 body.fs .pane{height:calc(100vh - 128px)}
@@ -136,6 +137,7 @@ body.fs .page{padding:4px 4px 8px}
     <button class="tbtn" role="radio" data-t="matcha" aria-checked="false"><span class="sw" style="background:linear-gradient(135deg,#dfe8c4 50%,#58792a 50%)"></span>Matcha</button>
   </div>
 </div>
+<div class="banner" id="nolist" hidden><b>No supplier list is loaded, so Supplier Name stays empty.</b> <button class="primary" id="nolistBtn">Load it from the Drive link</button></div>
 <div class="tw"><table>
 <colgroup id="cg"></colgroup>
 <thead><tr id="hd"></tr></thead>
@@ -380,6 +382,7 @@ function stats(){
   ROWS.forEach(function(r){pics+=r.e.pics.length;if(SUP[r.d.sup])inList++});
   var s=document.getElementById('stats');s.textContent='';
   [["emails",done+"/"+tot,""],["pictures and pages",pics,""],["to check",chk,"warn"],["suppliers in list",Object.keys(SUP).length?inList+"/"+tot:"no list","warn"]].forEach(function(t){var d=el('span','st '+(t[2]&&t[0]==="suppliers in list"&&!Object.keys(SUP).length?'warn':(t[0]==="to check"?'warn':'')));d.appendChild(el('b',null,String(t[1])));d.appendChild(document.createTextNode(t[0]));s.appendChild(d)});
+  document.getElementById('nolist').hidden=!(ROWS.some(function(r){return r.st==='ok'&&r.d.sup})&&!Object.keys(SUP).length);
   var msg=document.getElementById('stat');
   var left=ROWS.filter(function(r){return r.st==="wait"||r.st==="load"}).length;
   msg.textContent=left?"Reading emails… "+(tot-left)+" of "+tot:(ROWS.some(function(r){return r.st==="err"})?"Some emails could not be read":"");
@@ -427,6 +430,7 @@ function say(m){xbtn.textContent=m;setTimeout(function(){xbtn.textContent='Expor
 xbtn.addEventListener('click',async function(){
   if(typeof ExcelJS==='undefined'){say('Excel tool did not load');return}
   if(!ROWS.length){say('No rows yet');return}
+  ROWS.forEach(function(r){if(!r.d.supName&&SUP[String(r.d.sup).trim()])r.d.supName=SUP[String(r.d.sup).trim()]});
   var d=new Date(),p=function(n){return n<10?"0"+n:""+n};
   var fname="TCS PROCESSING ERROR 2026 export "+d.getFullYear()+p(d.getMonth()+1)+p(d.getDate())+".xlsx";
   try{
@@ -462,6 +466,7 @@ pickLink.addEventListener('click',function(){
     else pickLink.textContent=(L&&L.error)?L.error:'Could not load from that link';
   }).catch(function(){pickLink.textContent='Backend not reachable'});
 });
+document.getElementById('nolistBtn').addEventListener('click',function(){pickLink.click()});
 var pick=document.getElementById('pick'),pickIn=document.getElementById('pickIn');
 pick.addEventListener('click',function(){pickIn.click()});
 pickIn.addEventListener('change',function(){
