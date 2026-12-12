@@ -28,3 +28,10 @@ Read this before re-discussing anything. Code notes are in `CLAUDE.md`.
 - CSV is written only for the first scan, not for synced mail.
 - Mail delivered more than 7 days late is not picked up by sync.
 - Not verified: HTTPS fallback on a locked-down machine whose policy blocks the trust prompt.
+
+## 2026-12-12 - TCS processing error report (built, not pushed to GitHub yet)
+- Dashboard: new "Generate TCS report" button (ticked categories; categories that look like TCS get a "TCS" tag). It hands the emails to `tcs.html` through localStorage (same origin) and opens it in a new tab.
+- Backend v2.3: `/tcs/mail` (full body + attachments: pictures, PDF, TIF read with the built-in Windows text recognition; xlsx/docx/txt as text; temp files deleted) and `/tcs/lists` (reads `TCS Lookup Lists.xlsx` from the .bat folder, a "TCS Processing Error" sub-folder, or Downloads). Still read-only, no admin.
+- `tcs.html`: one editable row per email in the 2026 sheet's column order, expandable email + zoomable attachment viewer + source log, Export to Excel in the 2026 sheet layout.
+- Real supplier data lives only in the Drive xlsx on the user's PC, never in this public repo.
+- Tested against the demo backend only (-Demo draws one invoice picture). NOT yet tested against real Outlook mail, real TIF/PDF attachments, or the live GitHub Pages site.

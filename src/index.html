@@ -413,6 +413,7 @@
           <button class="primary" id="btnMarked">Download ticked categories (CSV)</button>
           <button id="btnCat">Download this category (CSV)</button>
           <button id="btnAll">Download all (CSV)</button>
+          <button class="primary" id="btnTcs" title="Opens the TCS error report: one row per email, filled from the email and its pictures">Generate TCS report</button>
         </div>
         <div class="muted" style="margin-bottom:8px">Review before closing anything: a keyword match can occasionally catch a real supplier inquiry. Click a group to see its emails.</div>
         <div id="groups"></div>
@@ -1099,6 +1100,7 @@ window.CATEGORY_RULES=[
       nm.appendChild(dot);
       var n=mk("span","nm",c.name);n.title=c.name;nm.appendChild(n);
       if(c.auto&&!c.other)nm.appendChild(mk("span","tag","auto"));
+      if(isTcs(c))nm.appendChild(mk("span","tag","TCS"));
       mid.appendChild(nm);
       var bar=mk("div","cbar"),fill=document.createElement("i");
       fill.style.background=c.color;
@@ -1127,6 +1129,7 @@ window.CATEGORY_RULES=[
       tileEls.marked.s.textContent=(total?(n*100/total).toFixed(1):"0")+"% of all mail";
     }
     $("btnMarked").textContent="Download ticked categories (CSV, "+num(n)+")";
+    updateTcsBtn();
   }
 
   /* ---- senders ---- */
@@ -1335,6 +1338,43 @@ window.CATEGORY_RULES=[
   $("btnAll").addEventListener("click",function(){
     var all=[];model.cats.forEach(function(c){all=all.concat(c.rows)});
     download("emails_all_categories.csv",toCsv(all));
+  });
+
+  /* ---- TCS processing error report ---- */
+  var TCS_RE=/\b(tcs|inview|voucher reversal|reversal vo|processing error|rejected invoice|incorrect rejection|wrong invoice number)\b/i;
+  var TCS_MAX=300;
+  function isTcs(c){
+    if(c._tcs!=null)return c._tcs;
+    var hit=TCS_RE.test(c.name),n=0;
+    if(!hit){c.rows.forEach(function(r){if(TCS_RE.test(r.Subject||""))n++});hit=c.rows.length>0&&n*100/c.rows.length>=40}
+    return (c._tcs=hit);
+  }
+  function tcsRows(){
+    var ticked=model.cats.filter(function(c){return model.marked[c.name]});
+    var pick=ticked.filter(isTcs);
+    if(!pick.length)pick=ticked;
+    if(!pick.length)pick=model.cats.filter(isTcs);
+    var out=[];pick.forEach(function(c){out=out.concat(c.rows)});
+    out.sort(function(a,b){return String(a.Received)<String(b.Received)?-1:1});
+    return out;
+  }
+  function updateTcsBtn(){
+    var b=$("btnTcs");if(!b)return;
+    var n=tcsRows().length;
+    b.textContent="Generate TCS report"+(n?" ("+num(n)+")":"");
+    b.disabled=!n||!token;
+  }
+  $("btnTcs").addEventListener("click",function(){
+    var rows=tcsRows();
+    if(!rows.length||!token)return;
+    var extra=0;
+    if(rows.length>TCS_MAX){extra=rows.length-TCS_MAX;rows=rows.slice(rows.length-TCS_MAX)}
+    if(rows.length>40&&!confirm("Reading "+rows.length+" emails and their pictures takes a few minutes. Open the report now?"))return;
+    var job={token:token,runId:runId,created:new Date().toISOString(),rows:rows.map(function(r){return{id:r.EntryID,mb:r.Mailbox||"",subj:r.Subject||"",from:r.SenderName||"",recv:r.Received||""}})};
+    try{localStorage.setItem("mjTcsJob",JSON.stringify(job))}catch(e){toast("Could not hand the emails to the report page (browser storage is blocked).");return}
+    var w=window.open(new URL("tcs.html",location.href).href,"_blank");
+    if(!w)toast("The browser blocked the new tab. Allow pop-ups for this page and press the button again.");
+    else if(extra)toast("Only the newest "+TCS_MAX+" emails were sent. "+num(extra)+" older ones were left out.");
   });
 
   var rz=null;

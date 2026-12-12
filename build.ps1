@@ -69,4 +69,6 @@ $bat = $header + "::BEGIN backend.ps1`r`n" + $ps1 + "::END backend.ps1`r`n"
 
 $html = & $crlf ([IO.File]::ReadAllText((Join-Path $root "src\index.html"), [Text.Encoding]::UTF8))
 [IO.File]::WriteAllText((Join-Path $out "index.html"), $html, (New-Object Text.UTF8Encoding($false)))
+$tcs = & $crlf ([IO.File]::ReadAllText((Join-Path $root "src\tcs.html"), [Text.Encoding]::UTF8))
+[IO.File]::WriteAllText((Join-Path $out "tcs.html"), $tcs, (New-Object Text.UTF8Encoding($false)))
 Write-Host "Built docs/ for $PagesUrl (allowed origin $origin)"

@@ -12,7 +12,9 @@ param(
     [switch]$Https,
     # developer switches (not used by the .bat): fake mailbox / skip the trust-store prompt
     [switch]$Demo,
-    [switch]$SkipTrust
+    [switch]$SkipTrust,
+    # optional: full path of "TCS Lookup Lists.xlsx" (suppliers, resolutions) - otherwise looked for next to the .bat
+    [string]$TcsLists = ""
 )
 
 # ==================================================================
@@ -45,7 +47,7 @@ $SKIP_FOLDERS = @("Deleted Items", "Junk Email", "Junk E-mail", "Drafts", "Sent 
                   "Conflicts", "Sync Issues", "Local Failures", "Server Failures", "RSS Feeds")
 
 $CERT_SUBJECT = "CN=MJ Dashboard Local"
-$VERSION = "2.2"
+$VERSION = "2.3"
 $LOOKBACK_DAYS = 7
 # Outlook item classes that count as "email": 43 mail, 53 meeting request, 54/55/56 meeting
 # accepted/declined/tentative, 46 delivery report (bounces). Meeting invites arrive as 53, not 43.
@@ -259,6 +261,14 @@ function Route-Request($ssl, [string]$method, [string]$target, $hdr) {
             $res = Open-Mail ([string]$q["id"]) ([string]$q["mb"])
             Send-Resp $ssl 200 "OK" $json ('{"ok":' + $(if ($res.ok) { 'true' } else { 'false' }) + ',"msg":' + (Json-Str $res.msg) + '}') $origin
         }
+        "/tcs/mail" {
+            $res = Get-TcsMail ([string]$q["id"]) ([string]$q["mb"])
+            if ($res.ok) { Send-Resp $ssl 200 "OK" $json $res.json $origin }
+            else { Send-Resp $ssl 200 "OK" $json ('{"ok":false,"msg":' + (Json-Str $res.msg) + '}') $origin }
+        }
+        "/tcs/lists" {
+            Send-Resp $ssl 200 "OK" $json (Get-TcsLists) $origin
+        }
         default { Send-Resp $ssl 404 "Not Found" $json '{"error":"not found"}' $origin }
     }
 }
@@ -448,6 +458,376 @@ function Open-Mail([string]$id, [string]$mb) {
         elseif ($nsx) { $msg = "Outlook could not find that email. It may have been moved or deleted." }
     } catch { $msg = "Outlook error: " + $_.Exception.Message }
     return @{ ok = $ok; msg = $msg }
+}
+
+# ------------- TCS report: read one email, its pictures, PDFs, TIFs, Excel, Word, TXT -------------
+# Read-only. Pictures/PDF/TIF pages are read with the text recognition that is built into Windows
+# (no install, no admin). Attachments are saved to a temp folder, read, then deleted.
+$TCS_MAX_PAGES = 4        # pages read per PDF / TIF file
+$TCS_MAX_PICS = 14        # pictures + pages per email
+$script:ocrState = $null
+$script:ocrEngine = $null
+$script:asTaskOp = $null
+$script:asTaskAct = $null
+$script:ocrNote = ""
+
+function Init-Ocr {
+    if ($null -ne $script:ocrState) { return $script:ocrState }
+    $script:ocrState = $false
+    try {
+        Add-Type -AssemblyName System.Runtime.WindowsRuntime
+        Add-Type -AssemblyName System.Drawing
+        $null = [Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType = WindowsRuntime]
+        $null = [Windows.Graphics.Imaging.BitmapDecoder, Windows.Foundation, ContentType = WindowsRuntime]
+        $null = [Windows.Storage.StorageFile, Windows.Foundation, ContentType = WindowsRuntime]
+        $null = [Windows.Storage.Streams.InMemoryRandomAccessStream, Windows.Storage.Streams, ContentType = WindowsRuntime]
+        try { $null = [Windows.Data.Pdf.PdfDocument, Windows.Data.Pdf, ContentType = WindowsRuntime] } catch { }
+        $m = [System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 }
+        $script:asTaskOp = $m | Where-Object { $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' } | Select-Object -First 1
+        $script:asTaskAct = $m | Where-Object { $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncAction' } | Select-Object -First 1
+        $script:ocrEngine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
+        if ($script:ocrEngine) { $script:ocrState = $true } else { $script:ocrNote = "Windows text recognition has no language installed, so pictures show without text." }
+    } catch {
+        $script:ocrState = $false
+        $script:ocrNote = "Windows text recognition is not available on this PC, so pictures and PDFs show without text."
+    }
+    try { Add-Type -AssemblyName System.Drawing } catch { }
+    return $script:ocrState
+}
+function Await-Op($op, [Type]$type) { $t = $script:asTaskOp.MakeGenericMethod($type).Invoke($null, @($op)); [void]$t.Wait(-1); return $t.Result }
+function Await-Act($act) { $t = $script:asTaskAct.Invoke($null, @($act)); [void]$t.Wait(-1) }
+
+function Ocr-Png([byte[]]$png) {
+    if (-not $script:ocrState) { return "" }
+    try {
+        $ms = New-Object System.IO.MemoryStream(, $png)
+        $ras = [System.IO.WindowsRuntimeStreamExtensions]::AsRandomAccessStream($ms)
+        $dec = Await-Op ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($ras)) ([Windows.Graphics.Imaging.BitmapDecoder])
+        $bmp = Await-Op ($dec.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
+        $r = Await-Op ($script:ocrEngine.RecognizeAsync($bmp)) ([Windows.Media.Ocr.OcrResult])
+        $t = [string]$r.Text
+        $ms.Dispose()
+        if ($t.Length -gt 8000) { $t = $t.Substring(0, 8000) }
+        return $t
+    } catch { return "" }
+}
+
+# One page or picture -> @{cap, src (small JPEG for the viewer), ocr (text read from it), ft}
+function Pack-Image($img, [string]$cap, [string]$ft) {
+    if ($img.Width -lt 300 -or $img.Height -lt 120) { return $null }
+    $w = [int]$img.Width; $h = [int]$img.Height
+    $max = 9000
+    if ($script:ocrEngine) { try { $max = [Math]::Min(9000, [int][Windows.Media.Ocr.OcrEngine]::MaxImageDimension - 10) } catch { } }
+    $base = New-Object System.Drawing.Bitmap($w, $h)
+    $g = [System.Drawing.Graphics]::FromImage($base)
+    $g.Clear([System.Drawing.Color]::White)
+    $g.DrawImage($img, 0, 0, $w, $h)
+    $g.Dispose()
+    $ocrBmp = $base
+    if ([Math]::Max($w, $h) -gt $max) {
+        $s = $max / [double][Math]::Max($w, $h)
+        $ocrBmp = New-Object System.Drawing.Bitmap($base, [int][Math]::Round($w * $s), [int][Math]::Round($h * $s))
+    }
+    $ms = New-Object System.IO.MemoryStream
+    $ocrBmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
+    $ocr = Ocr-Png $ms.ToArray()
+    $ms.Dispose()
+    if ($ocrBmp -ne $base) { $ocrBmp.Dispose() }
+    $sc = [Math]::Min(1.0, 1500.0 / [double][Math]::Max($w, $h))
+    $nw = [int][Math]::Max(1, [Math]::Round($w * $sc)); $nh = [int][Math]::Max(1, [Math]::Round($h * $sc))
+    $small = New-Object System.Drawing.Bitmap($nw, $nh)
+    $g2 = [System.Drawing.Graphics]::FromImage($small)
+    $g2.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+    $g2.DrawImage($base, 0, 0, $nw, $nh)
+    $g2.Dispose()
+    $codec = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' } | Select-Object -First 1
+    $ep = New-Object System.Drawing.Imaging.EncoderParameters(1)
+    $ep.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter([System.Drawing.Imaging.Encoder]::Quality, [long]70)
+    $ms2 = New-Object System.IO.MemoryStream
+    $small.Save($ms2, $codec, $ep)
+    $b64 = [Convert]::ToBase64String($ms2.ToArray())
+    $ms2.Dispose(); $small.Dispose(); $base.Dispose()
+    return [PSCustomObject]@{ cap = $cap; src = ('data:image/jpeg;base64,' + $b64); ocr = $ocr; ft = $ft }
+}
+
+function Read-PictureFile([string]$path, [string]$name, $pics, $notes) {
+    $ext = [IO.Path]::GetExtension($name).ToLower()
+    if ($ext -eq '.pdf') {
+        if (-not $script:ocrState -and -not ("Windows.Data.Pdf.PdfDocument" -as [type])) { [void]$notes.Add("$name was not shown: this Windows cannot draw PDF pages."); return }
+        try {
+            $f = Await-Op ([Windows.Storage.StorageFile]::GetFileFromPathAsync($path)) ([Windows.Storage.StorageFile])
+            $doc = Await-Op ([Windows.Data.Pdf.PdfDocument]::LoadFromFileAsync($f)) ([Windows.Data.Pdf.PdfDocument])
+            $total = [int]$doc.PageCount
+            $n = [Math]::Min($total, $TCS_MAX_PAGES)
+            for ($i = 0; $i -lt $n; $i++) {
+                if ($pics.Count -ge $TCS_MAX_PICS) { break }
+                $pg = $doc.GetPage($i)
+                $ras = New-Object Windows.Storage.Streams.InMemoryRandomAccessStream
+                $opt = New-Object Windows.Data.Pdf.PdfPageRenderOptions
+                $opt.DestinationWidth = 1700
+                Await-Act ($pg.RenderToStreamAsync($ras, $opt))
+                $ras.Seek(0)
+                $st = [System.IO.WindowsRuntimeStreamExtensions]::AsStreamForRead($ras)
+                $img = [System.Drawing.Image]::FromStream($st)
+                $p = Pack-Image $img ("$name, page " + ($i + 1) + " of $total") "PDF"
+                if ($p) { [void]$pics.Add($p) }
+                $img.Dispose(); $st.Dispose(); $pg.Dispose()
+            }
+            if ($total -gt $n) { [void]$notes.Add("$name has $total pages, the first $n are shown.") }
+        } catch { [void]$notes.Add("$name could not be read: " + $_.Exception.Message) }
+        return
+    }
+    try {
+        $img = [System.Drawing.Image]::FromFile($path)
+        try {
+            if ($ext -eq '.tif' -or $ext -eq '.tiff') {
+                $dim = New-Object System.Drawing.Imaging.FrameDimension($img.FrameDimensionsList[0])
+                $total = [int]$img.GetFrameCount($dim)
+                $n = [Math]::Min($total, $TCS_MAX_PAGES)
+                for ($i = 0; $i -lt $n; $i++) {
+                    if ($pics.Count -ge $TCS_MAX_PICS) { break }
+                    [void]$img.SelectActiveFrame($dim, $i)
+                    $p = Pack-Image $img ("$name, page " + ($i + 1) + " of $total") "TIF"
+                    if ($p) { [void]$pics.Add($p) }
+                }
+                if ($total -gt $n) { [void]$notes.Add("$name has $total pages, the first $n are shown.") }
+            } else {
+                if ($pics.Count -lt $TCS_MAX_PICS) {
+                    $p = Pack-Image $img $name "IMG"
+                    if ($p) { [void]$pics.Add($p) }
+                }
+            }
+        } finally { $img.Dispose() }
+    } catch { [void]$notes.Add("$name could not be read as a picture.") }
+}
+
+# ---- Excel / Word / text attachments -> plain text (no Office needed) ----
+function Zip-Text($zip, [string]$entry) {
+    $e = $zip.GetEntry($entry)
+    if (-not $e) { return "" }
+    $sr = New-Object System.IO.StreamReader($e.Open(), [System.Text.Encoding]::UTF8)
+    try { return $sr.ReadToEnd() } finally { $sr.Close() }
+}
+function Read-XlsxText([string]$path) {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $zip = [System.IO.Compression.ZipFile]::OpenRead($path)
+    try {
+        $ss = New-Object System.Collections.ArrayList
+        $sx = Zip-Text $zip "xl/sharedStrings.xml"
+        foreach ($m in [regex]::Matches($sx, '<si>(.*?)</si>', 'Singleline')) {
+            $t = ([regex]::Matches($m.Groups[1].Value, '<t[^>]*>(.*?)</t>', 'Singleline') | ForEach-Object { $_.Groups[1].Value }) -join ''
+            [void]$ss.Add([System.Net.WebUtility]::HtmlDecode($t))
+        }
+        $out = New-Object System.Text.StringBuilder
+        $k = 0
+        foreach ($e in ($zip.Entries | Where-Object { $_.FullName -match '^xl/worksheets/sheet\d+\.xml$' } | Sort-Object FullName | Select-Object -First 3)) {
+            $k++
+            [void]$out.AppendLine("--- sheet $k ---")
+            $xml = Zip-Text $zip $e.FullName
+            $rows = 0
+            foreach ($rm in [regex]::Matches($xml, '<row[^>]*>(.*?)</row>', 'Singleline')) {
+                $rows++; if ($rows -gt 300) { break }
+                $cells = New-Object System.Collections.ArrayList
+                foreach ($cm in [regex]::Matches($rm.Groups[1].Value, '<c ([^>]*?)(?:/>|>(.*?)</c>)', 'Singleline')) {
+                    $attr = $cm.Groups[1].Value; $inner = $cm.Groups[2].Value
+                    $v = ""
+                    $vm = [regex]::Match($inner, '<v>(.*?)</v>', 'Singleline')
+                    if ($attr -match 't="s"' -and $vm.Success) { $ix = [int]$vm.Groups[1].Value; if ($ix -lt $ss.Count) { $v = $ss[$ix] } }
+                    elseif ($attr -match 't="inlineStr"') { $v = [System.Net.WebUtility]::HtmlDecode((([regex]::Matches($inner, '<t[^>]*>(.*?)</t>', 'Singleline') | ForEach-Object { $_.Groups[1].Value }) -join '')) }
+                    elseif ($vm.Success) { $v = [System.Net.WebUtility]::HtmlDecode($vm.Groups[1].Value) }
+                    [void]$cells.Add($v)
+                }
+                [void]$out.AppendLine(($cells -join "`t"))
+            }
+        }
+        return $out.ToString()
+    } finally { $zip.Dispose() }
+}
+function Read-DocxText([string]$path) {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $zip = [System.IO.Compression.ZipFile]::OpenRead($path)
+    try {
+        $x = Zip-Text $zip "word/document.xml"
+        $x = $x -replace '</w:p>', "`n" -replace '<w:tab/>', "`t" -replace '<w:br/>', "`n" -replace '<[^>]+>', ''
+        return [System.Net.WebUtility]::HtmlDecode($x)
+    } finally { $zip.Dispose() }
+}
+
+function Get-TcsMail([string]$id, [string]$mb) {
+    $res = @{ ok = $false; msg = "Could not read this email." }
+    $dir = Join-Path $env:TEMP ("MJ_Dashboard\tcs_" + [Guid]::NewGuid().ToString("N").Substring(0, 8))
+    try {
+        $pics = New-Object System.Collections.ArrayList
+        $texts = New-Object System.Collections.ArrayList
+        $notes = New-Object System.Collections.ArrayList
+        $names = New-Object System.Collections.ArrayList
+        [void](Init-Ocr)
+        if ($script:ocrNote) { [void]$notes.Add($script:ocrNote) }
+        New-Item -ItemType Directory -Force $dir | Out-Null
+        $subj = ""; $from = ""; $when = ""; $body = ""
+
+        if ($Demo) {
+            # a drawn "invoice" picture so the whole picture-reading path can be tried without Outlook
+            $bm = New-Object System.Drawing.Bitmap(1100, 420)
+            $gr = [System.Drawing.Graphics]::FromImage($bm); $gr.Clear([System.Drawing.Color]::White)
+            $ft = New-Object System.Drawing.Font("Arial", 22)
+            $lines = @("Document Information   Record ID: 5474328", "Supplier Code 16584   Hitachi Construction Machinery (Australia)", "Voucher Number 8723985   Invoice Number SI2143461", "PO No 5637375   Entered By: af16m", "TOTAL AUD 1,640.80")
+            for ($k = 0; $k -lt $lines.Count; $k++) { $gr.DrawString($lines[$k], $ft, [System.Drawing.Brushes]::Black, 20, 20 + $k * 70) }
+            $gr.Dispose()
+            $dp = Join-Path $dir "demo_invoice.png"; $bm.Save($dp, [System.Drawing.Imaging.ImageFormat]::Png); $bm.Dispose()
+            [void]$names.Add("demo_invoice.png")
+            Read-PictureFile $dp "demo_invoice.png" $pics $notes
+            $subj = "FW: Demo - REVERSAL VO# 8723985"; $from = "Demo Sender"; $when = (Get-Date).ToString("dd MMM yyyy HH:mm")
+            $body = "Please help to reverse VO# 8723985. Incorrect PO quantity allocation.`r`n`r`nInvoice SI2143461 was processed against the wrong line.`r`nThanks, MJ"
+        } else {
+            if ($id -notmatch '^[0-9A-Fa-f]{10,600}$') { return @{ ok = $false; msg = "This email has no valid Outlook ID." } }
+            $nsx = $null; $item = $null
+            try { $nsx = Get-OutlookNs } catch { return @{ ok = $false; msg = "Could not start Outlook: " + $_.Exception.Message } }
+            $item = Get-MailItem $nsx $id $mb
+            if (-not $item -and -not $script:restarted) { try { $nsx = Get-OutlookNs -Force; $item = Get-MailItem $nsx $id $mb } catch { } }
+            if (-not $item) { return @{ ok = $false; msg = "Outlook could not find that email. It may have been moved or deleted." } }
+            $subj = [string]$item.Subject
+            $from = [string]$item.SenderName
+            try { $when = $item.ReceivedTime.ToString("dd MMM yyyy HH:mm") } catch { }
+            $body = [string]$item.Body
+            $n = 0
+            foreach ($att in $item.Attachments) {
+                $n++
+                $name = ""
+                try { $name = [string]$att.FileName } catch { continue }
+                if (-not $name) { continue }
+                [void]$names.Add($name)
+                try { if ([int]$att.Type -ne 1) { continue } } catch { }
+                $safe = ($n.ToString("00") + "_" + ($name -replace '[^\w\.\- ]', '_'))
+                $fp = Join-Path $dir $safe
+                try { $att.SaveAsFile($fp) } catch { continue }
+                $ext = [IO.Path]::GetExtension($name).ToLower()
+                if ($ext -in @('.png', '.jpg', '.jpeg', '.gif', '.bmp', '.tif', '.tiff', '.pdf')) {
+                    Read-PictureFile $fp $name $pics $notes
+                } elseif ($ext -in @('.txt', '.csv', '.log', '.eml')) {
+                    $t = [IO.File]::ReadAllText($fp); if ($t.Length -gt 20000) { $t = $t.Substring(0, 20000) }
+                    [void]$texts.Add([PSCustomObject]@{ cap = $name; ft = "TXT"; text = $t })
+                } elseif ($ext -eq '.xlsx') {
+                    try { $t = Read-XlsxText $fp; if ($t.Length -gt 20000) { $t = $t.Substring(0, 20000) }; [void]$texts.Add([PSCustomObject]@{ cap = $name; ft = "XLS"; text = $t }) } catch { [void]$notes.Add("$name could not be read.") }
+                } elseif ($ext -eq '.docx') {
+                    try { $t = Read-DocxText $fp; if ($t.Length -gt 20000) { $t = $t.Substring(0, 20000) }; [void]$texts.Add([PSCustomObject]@{ cap = $name; ft = "DOC"; text = $t }) } catch { [void]$notes.Add("$name could not be read.") }
+                } elseif ($ext -in @('.xls', '.doc')) {
+                    [void]$notes.Add("$name is an old Office format. Save it as .xlsx or .docx to read it here.")
+                }
+            }
+        }
+        if ($body.Length -gt 14000) { $body = $body.Substring(0, 14000) }
+        $body = ($body -replace '<mailto:[^>]*>', '' -replace '<https?://[^>]*>', '' -replace '\r\n', "`n" -replace '[ \t]+\n', "`n" -replace '\n{3,}', "`n`n").Trim()
+
+        $sb = New-Object System.Text.StringBuilder
+        [void]$sb.Append('{"ok":true,"subj":' + (Json-Str $subj) + ',"from":' + (Json-Str $from) + ',"when":' + (Json-Str $when) + ',"body":' + (Json-Str $body))
+        [void]$sb.Append(',"atts":[' + (($names | ForEach-Object { Json-Str $_ }) -join ',') + ']')
+        [void]$sb.Append(',"pics":[')
+        $first = $true
+        foreach ($p in $pics) {
+            if (-not $first) { [void]$sb.Append(',') }; $first = $false
+            [void]$sb.Append('{"cap":' + (Json-Str $p.cap) + ',"ft":' + (Json-Str $p.ft) + ',"src":' + (Json-Str $p.src) + ',"ocr":' + (Json-Str $p.ocr) + '}')
+        }
+        foreach ($t in $texts) {
+            if (-not $first) { [void]$sb.Append(',') }; $first = $false
+            [void]$sb.Append('{"cap":' + (Json-Str $t.cap) + ',"ft":' + (Json-Str $t.ft) + ',"text":' + (Json-Str $t.text) + '}')
+        }
+        [void]$sb.Append('],"notes":[' + (($notes | ForEach-Object { Json-Str $_ }) -join ',') + ']}')
+        return @{ ok = $true; json = $sb.ToString() }
+    } catch {
+        return @{ ok = $false; msg = "Could not read this email: " + $_.Exception.Message }
+    } finally {
+        try { if (Test-Path $dir) { Remove-Item -Recurse -Force $dir -ErrorAction SilentlyContinue } } catch { }
+    }
+}
+
+
+# ---- supplier / resolution lists (an .xlsx kept on THIS PC, never in the public repo) ----
+function Read-XlsxGrid([string]$path, [string[]]$want) {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $zip = [System.IO.Compression.ZipFile]::OpenRead($path)
+    $out = @{}
+    try {
+        $ss = New-Object System.Collections.ArrayList
+        foreach ($m in [regex]::Matches((Zip-Text $zip "xl/sharedStrings.xml"), '<si>(.*?)</si>', 'Singleline')) {
+            $t = ([regex]::Matches($m.Groups[1].Value, '<t[^>]*>(.*?)</t>', 'Singleline') | ForEach-Object { $_.Groups[1].Value }) -join ''
+            [void]$ss.Add([System.Net.WebUtility]::HtmlDecode($t))
+        }
+        $rels = @{}
+        foreach ($m in [regex]::Matches((Zip-Text $zip "xl/_rels/workbook.xml.rels"), '<Relationship [^>]*?>', 'Singleline')) {
+            $id = [regex]::Match($m.Value, 'Id="([^"]+)"').Groups[1].Value
+            $tg = [regex]::Match($m.Value, 'Target="([^"]+)"').Groups[1].Value
+            $rels[$id] = $tg.TrimStart('/')
+        }
+        foreach ($m in [regex]::Matches((Zip-Text $zip "xl/workbook.xml"), '<sheet [^>]*?>', 'Singleline')) {
+            $nm = [System.Net.WebUtility]::HtmlDecode([regex]::Match($m.Value, 'name="([^"]+)"').Groups[1].Value)
+            if ($want -notcontains $nm) { continue }
+            $rid = [regex]::Match($m.Value, 'r:id="([^"]+)"').Groups[1].Value
+            $tg = [string]$rels[$rid]
+            if ($tg -notmatch '^xl/') { $tg = "xl/" + $tg }
+            $xml = Zip-Text $zip $tg
+            $rows = New-Object System.Collections.ArrayList
+            foreach ($rm in [regex]::Matches($xml, '<row[^>]*>(.*?)</row>', 'Singleline')) {
+                $cells = @{}
+                $maxc = -1
+                foreach ($cm in [regex]::Matches($rm.Groups[1].Value, '<c ([^>]*?)(?:/>|>(.*?)</c>)', 'Singleline')) {
+                    $attr = $cm.Groups[1].Value; $inner = $cm.Groups[2].Value
+                    $col = [regex]::Match($attr, 'r="([A-Z]+)\d+"').Groups[1].Value
+                    if (-not $col) { continue }
+                    $ci = 0; foreach ($ch in $col.ToCharArray()) { $ci = $ci * 26 + ([int]$ch - 64) }
+                    $ci--
+                    $v = ""
+                    $vm = [regex]::Match($inner, '<v>(.*?)</v>', 'Singleline')
+                    if ($attr -match 't="s"' -and $vm.Success) { $ix = [int]$vm.Groups[1].Value; if ($ix -lt $ss.Count) { $v = $ss[$ix] } }
+                    elseif ($attr -match 't="inlineStr"') { $v = [System.Net.WebUtility]::HtmlDecode((([regex]::Matches($inner, '<t[^>]*>(.*?)</t>', 'Singleline') | ForEach-Object { $_.Groups[1].Value }) -join '')) }
+                    elseif ($vm.Success) { $v = [System.Net.WebUtility]::HtmlDecode($vm.Groups[1].Value) }
+                    $cells[$ci] = $v
+                    if ($ci -gt $maxc) { $maxc = $ci }
+                }
+                $arr = New-Object string[] ($maxc + 1)
+                for ($i = 0; $i -le $maxc; $i++) { if ($cells.ContainsKey($i)) { $arr[$i] = [string]$cells[$i] } else { $arr[$i] = "" } }
+                [void]$rows.Add($arr)
+            }
+            $out[$nm] = $rows
+        }
+    } finally { $zip.Dispose() }
+    return $out
+}
+
+function Get-TcsLists {
+    $name = "TCS Lookup Lists.xlsx"
+    $cands = @()
+    if ($TcsLists) { $cands += $TcsLists }
+    $cands += (Join-Path $CsvFolder $name)
+    $cands += (Join-Path (Join-Path $CsvFolder "TCS Processing Error") $name)
+    try { $cands += (Join-Path (Join-Path (Split-Path $CsvFolder -Parent) "TCS Processing Error") $name) } catch { }
+    # the Google Drive copy (Drive for desktop mounts "My Drive" on a drive letter or in the user folder)
+    $sub = "R3U Projects\MJ Dashboard\TCS Processing Error\" + $name
+    $cands += (Join-Path $env:USERPROFILE ("My Drive\" + $sub))
+    $cands += (Join-Path $env:USERPROFILE ("Google Drive\My Drive\" + $sub))
+    foreach ($dl in [char[]]"GHIJKLMNOPQRSTUVWXYZ") { $cands += ($dl + ":\My Drive\" + $sub) }
+    $cands += (Join-Path $env:USERPROFILE ("Downloads\" + $name))
+    $path = $cands | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } | Select-Object -First 1
+    if (-not $path) { return '{"found":false,"looked":[' + (($cands | Where-Object { $_ } | ForEach-Object { Json-Str $_ }) -join ',') + ']}' }
+    try {
+        $g = Read-XlsxGrid $path @("Suppliers", "Resolutions", "Errors", "TCS processors", "Resolved by")
+        $sb = New-Object System.Text.StringBuilder
+        [void]$sb.Append('{"found":true,"path":' + (Json-Str $path))
+        foreach ($pair in @(@("suppliers", "Suppliers"), @("resolutions", "Resolutions"), @("errors", "Errors"), @("procs", "TCS processors"), @("by", "Resolved by"))) {
+            [void]$sb.Append(',"' + $pair[0] + '":[')
+            $first = $true; $skip = $true
+            if ($g.ContainsKey($pair[1])) {
+                foreach ($r in $g[$pair[1]]) {
+                    if ($skip) { $skip = $false; continue }   # header row
+                    if (-not $first) { [void]$sb.Append(',') }; $first = $false
+                    [void]$sb.Append('[' + (($r | ForEach-Object { Json-Str $_ }) -join ',') + ']')
+                }
+            }
+            [void]$sb.Append(']')
+        }
+        [void]$sb.Append('}')
+        return $sb.ToString()
+    } catch { return '{"found":false,"error":' + (Json-Str $_.Exception.Message) + '}' }
 }
 
 # ------------------- auto-refresh: pick up new mail ----------------

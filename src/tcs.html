@@ -1,0 +1,472 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TCS processing error report</title>
+<script>
+(function(){var t="";try{t=localStorage.getItem("mjTheme")||""}catch(e){}
+if(t!=="dark"&&t!=="light"&&t!=="matcha"){t=(window.matchMedia&&window.matchMedia("(prefers-color-scheme: light)").matches)?"light":"dark"}
+document.documentElement.setAttribute("data-theme",t)})();
+</script>
+<style>
+/* layout: one slim header bar, edge-to-edge table, row detail = email 50% | viewer 50%, source log below */
+:root,[data-theme="dark"]{color-scheme:dark;--bg:#090b12;
+ --bgfx:radial-gradient(900px 520px at 8% -8%,rgba(124,108,255,.30),transparent 62%),radial-gradient(820px 520px at 100% 105%,rgba(53,214,192,.17),transparent 60%);
+ --card:rgba(255,255,255,.045);--card2:rgba(255,255,255,.07);--line:rgba(255,255,255,.09);--text:#eef0f8;--muted:#8d93aa;--faint:#5d637a;
+ --accent:#8b7bff;--accent2:#4fd8ff;--on-accent:#0a0c14;--shadow:0 10px 40px rgba(0,0,0,.35);--blur:blur(18px) saturate(1.25);--glow:0 0 24px rgba(139,123,255,.45);
+ --panel:rgba(22,25,40,.72);--warnbg:rgba(250,199,117,.12);--warn:#fac775;--ok:#8ddc6b;--hl:rgba(250,199,117,.30);--hlink:#ffe2a8;--con:rgba(0,0,0,.35)}
+[data-theme="light"]{color-scheme:light;--bg:#f4f5f8;
+ --bgfx:radial-gradient(900px 480px at 10% -10%,rgba(79,70,229,.07),transparent 60%),radial-gradient(700px 420px at 100% 0%,rgba(13,148,136,.06),transparent 60%);
+ --card:#ffffff;--card2:#f3f4f8;--line:#e6e8ef;--text:#14161d;--muted:#6a7080;--faint:#9aa0b0;
+ --accent:#4f46e5;--accent2:#0ea5a4;--on-accent:#ffffff;--shadow:0 1px 2px rgba(20,22,29,.05),0 8px 24px rgba(20,22,29,.06);--blur:none;--glow:0 0 0 rgba(0,0,0,0);
+ --panel:rgba(255,255,255,.84);--warnbg:#fdf3df;--warn:#8a5a0a;--ok:#2f7d1c;--hl:#ffe9a8;--hlink:#5a4200;--con:#eef0f6}
+[data-theme="matcha"]{color-scheme:light;--bg:#e9eedb;
+ --bgfx:radial-gradient(900px 520px at 100% -10%,rgba(143,168,78,.32),transparent 62%),radial-gradient(800px 500px at -5% 105%,rgba(199,162,74,.20),transparent 60%);
+ --card:#f7f9ee;--card2:#eef2de;--line:#d6dfb9;--text:#27301c;--muted:#66734f;--faint:#93a07a;
+ --accent:#58792a;--accent2:#b8903a;--on-accent:#ffffff;--shadow:0 1px 2px rgba(60,80,30,.06),0 10px 28px rgba(60,80,30,.10);--blur:none;--glow:0 0 0 rgba(0,0,0,0);
+ --panel:rgba(247,249,238,.86);--warnbg:#f6ecc9;--warn:#7a5a10;--ok:#3f6b1c;--hl:#f3df9a;--hlink:#4c3a08;--con:#e4ebcf}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html{background:var(--bg)}
+body{margin:0;min-height:100vh;color:var(--text);font:13.5px/1.45 "Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,Roboto,sans-serif;font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased}
+.bgfx{position:fixed;inset:0;z-index:-1;background:var(--bgfx),var(--bg)}
+.page{width:100%;padding:8px 8px 24px}
+button{font:inherit;font-size:12.5px;color:var(--text);background:var(--card2);border:1px solid var(--line);border-radius:9px;padding:5px 11px;cursor:pointer;transition:transform .15s,border-color .15s}
+button:hover{border-color:var(--accent)}button:active{transform:translateY(1px)}
+button:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+button.primary{background:linear-gradient(135deg,var(--accent),var(--accent2));border-color:transparent;color:var(--on-accent);font-weight:600;box-shadow:var(--glow)}
+/* header bar */
+.top{position:sticky;top:6px;z-index:20;display:flex;align-items:center;gap:10px 14px;flex-wrap:wrap;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:6px 10px;margin-bottom:8px;box-shadow:var(--shadow);backdrop-filter:var(--blur);-webkit-backdrop-filter:var(--blur)}
+.logo{width:26px;height:26px;border-radius:8px;display:grid;place-items:center;font-weight:800;font-size:11px;color:var(--on-accent);background:linear-gradient(135deg,var(--accent),var(--accent2));box-shadow:var(--glow)}
+.ttl{font-size:13px;font-weight:650;letter-spacing:.01em;white-space:nowrap}
+.ttl small{display:block;font-weight:400;font-size:11px;color:var(--muted);letter-spacing:0}
+.stats{display:flex;gap:6px;flex-wrap:wrap;margin-left:4px}
+.st{display:inline-flex;align-items:baseline;gap:5px;background:var(--card2);border:1px solid var(--line);border-radius:9px;padding:3px 9px;font-size:11.5px;color:var(--muted);white-space:nowrap}
+.st b{font-size:14px;color:var(--text);font-weight:650}
+.st.warn b{color:var(--warn)}
+.sp{flex:1}
+.themes{display:inline-flex;gap:2px;padding:2px;border-radius:11px;background:var(--card);border:1px solid var(--line)}
+.tbtn{display:inline-flex;align-items:center;gap:6px;border:0;background:transparent;padding:4px 8px;border-radius:8px;color:var(--muted);font-size:12px}
+.tbtn[aria-checked="true"]{background:var(--card2);color:var(--text);box-shadow:inset 0 0 0 1px var(--line)}
+.sw{width:11px;height:11px;border-radius:50%;box-shadow:inset 0 0 0 1px rgba(0,0,0,.18)}
+/* table */
+.tw{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow-x:auto;box-shadow:var(--shadow);backdrop-filter:var(--blur);-webkit-backdrop-filter:var(--blur)}
+table{border-collapse:collapse;width:100%;min-width:2100px;font-size:12.5px;table-layout:fixed}
+th{text-align:left;font-size:10.5px;font-weight:650;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);padding:7px 5px;border-bottom:1px solid var(--line);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+td{padding:2px;border-bottom:1px solid var(--line);vertical-align:top}
+td.t0{padding:4px 6px;white-space:nowrap}
+td input{width:100%;font:inherit;font-size:12.5px;color:var(--text);background:transparent;border:1px solid transparent;border-radius:6px;padding:4px 5px;min-width:0;text-overflow:ellipsis}
+td input:hover{border-color:var(--line)}
+td input:focus{background:var(--card2);border-color:var(--accent)}
+td input.num{font-family:Consolas,"Cascadia Mono",ui-monospace,monospace;font-size:12px}
+td input.ck{background:var(--warnbg)}
+tr.r.open td{background:var(--card2)}
+.tog{display:inline-flex;gap:3px;align-items:center;font-size:12px;color:var(--accent);background:none;border:0;padding:2px 3px;font-weight:600}
+.chev{display:inline-block;width:12px;transition:transform .12s}
+tr.open .chev{transform:rotate(90deg)}
+.chk{display:inline-block;font-size:11px;padding:1px 7px;border-radius:99px;background:var(--warnbg);color:var(--warn);white-space:nowrap}
+.chk.ok{color:var(--ok)}
+/* row detail */
+tr.d>td{padding:0;border-bottom:1px solid var(--line)}
+.dgw{position:sticky;left:0;width:calc(100vw - 18px);max-width:100%}
+.dg{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;padding:8px}
+.pane{background:var(--card);border:1px solid var(--line);border-radius:12px;min-width:0;display:flex;flex-direction:column;height:560px}
+.ph{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:7px 10px;border-bottom:1px solid var(--line);font-size:12px;color:var(--muted)}
+.ph b{color:var(--text);font-weight:650;font-size:12.5px;overflow-wrap:anywhere}
+.body{flex:1;overflow:auto;padding:10px 12px;white-space:pre-wrap;font-size:13px;line-height:1.55;overflow-wrap:anywhere}
+mark{background:var(--hl);color:var(--hlink);padding:0 2px;border-radius:3px}
+.att{padding:6px 10px;border-top:1px solid var(--line);font-size:11.5px;color:var(--muted);overflow-wrap:anywhere}
+.thumbs{display:flex;gap:6px;overflow-x:auto;padding:6px 8px;border-bottom:1px solid var(--line)}
+.thumbs button{position:relative;flex:0 0 auto;width:72px;height:50px;padding:0;border:2px solid var(--line);border-radius:7px;overflow:hidden;background:var(--card2)}
+.thumbs button.on{border-color:var(--accent)}
+.thumbs img{width:100%;height:100%;object-fit:cover;object-position:top left;display:block}
+.thumbs .ft{position:absolute;left:2px;bottom:2px;font-size:9px;font-weight:700;padding:0 4px;border-radius:4px;background:var(--accent);color:var(--on-accent)}
+.thumbs .tx{display:grid;place-items:center;height:100%;font-size:11px;font-weight:700;color:var(--muted)}
+.vt{display:flex;align-items:center;gap:5px;padding:5px 8px;border-bottom:1px solid var(--line);font-size:12px;color:var(--muted)}
+.vt button{padding:2px 9px;min-width:28px}
+.vt .zl{min-width:44px;text-align:center;color:var(--text);font-weight:600}
+.vt .cp{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right}
+.port{flex:1;overflow:auto;background:var(--con);cursor:grab;position:relative;min-height:0}
+.port.drag{cursor:grabbing}
+.port img{display:block;max-width:none;user-select:none;-webkit-user-drag:none}
+.port pre{margin:0;padding:10px;white-space:pre-wrap;font:12px/1.5 Consolas,ui-monospace,monospace;overflow-wrap:anywhere}
+.ocr{border-top:1px solid var(--line)}
+.ocr summary{cursor:pointer;padding:5px 10px;font-size:12px;color:var(--accent)}
+.ocr div{max-height:110px;overflow:auto;padding:4px 10px 8px;font:11.5px/1.5 Consolas,ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--muted)}
+/* source log */
+.con{margin:0 8px 8px;background:var(--con);border:1px solid var(--line);border-radius:12px;font:12px/1.55 Consolas,"Cascadia Mono",ui-monospace,monospace}
+.con .ch{display:flex;gap:10px;padding:5px 10px;border-bottom:1px solid var(--line);font:600 11px "Segoe UI",system-ui,sans-serif;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
+.con .cb{padding:6px 10px 8px;display:grid;grid-template-columns:repeat(auto-fill,minmax(360px,1fr));gap:0 18px}
+.ln{display:flex;gap:8px;align-items:baseline;padding:1px 0;min-width:0}
+.ln .k{color:var(--accent);flex:0 0 112px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ln .v{flex:1;min-width:0;overflow-wrap:anywhere}
+.ln button{font:11px "Segoe UI",system-ui,sans-serif;padding:0 7px;border-radius:99px;border-color:transparent;background:var(--hl);color:var(--hlink);white-space:nowrap}
+.ln .em{font:11px "Segoe UI",system-ui,sans-serif;color:var(--muted);white-space:nowrap}
+.cw{grid-column:1/-1;color:var(--warn);padding:1px 0}
+.cw::before{content:"! ";font-weight:700}
+.msg{font-size:12px;color:var(--muted)}
+td.empty{padding:28px;text-align:center;color:var(--muted)}
+.note{color:var(--muted);font-size:11.5px;margin:8px 4px 0}
+body.fs .pane{height:calc(100vh - 128px)}
+body.fs .note{display:none}
+body.fs .page{padding:4px 4px 8px}
+@media (max-width:1000px){.dg{grid-template-columns:1fr}.pane{height:480px}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div class="bgfx"></div>
+<div class="page">
+<div class="top">
+  <div class="logo">MJ</div>
+  <div class="ttl">TCS error report<small>One row per email. Every cell is editable.</small></div>
+  <div class="stats" id="stats"></div>
+  <span class="msg" id="stat" role="status"></span>
+  <div class="sp"></div>
+  <button id="retry">Retry failed</button>
+  <button id="pick" hidden>Load supplier list…</button><input type="file" id="pickIn" accept=".xlsx" hidden>
+  <button id="fs" aria-pressed="false">Full screen</button>
+  <button id="expAll">Open all rows</button>
+  <button class="primary" id="exp">Export to Excel</button>
+  <div class="themes" role="radiogroup" aria-label="Theme">
+    <button class="tbtn" role="radio" data-t="dark" aria-checked="false"><span class="sw" style="background:linear-gradient(135deg,#0a0c14 50%,#8b7bff 50%)"></span>Dark</button>
+    <button class="tbtn" role="radio" data-t="light" aria-checked="false"><span class="sw" style="background:linear-gradient(135deg,#ffffff 50%,#4f46e5 50%)"></span>Light</button>
+    <button class="tbtn" role="radio" data-t="matcha" aria-checked="false"><span class="sw" style="background:linear-gradient(135deg,#dfe8c4 50%,#58792a 50%)"></span>Matcha</button>
+  </div>
+</div>
+<div class="tw"><table>
+<colgroup id="cg"></colgroup>
+<thead><tr id="hd"></tr></thead>
+<tbody id="tb"></tbody>
+</table></div>
+<p class="note">Read from your Outlook on this PC. Nothing is sent anywhere. Digits read from pictures can be wrong, so compare each one with its picture. Supplier names come from your TCS Lookup Lists file. Yellow marks a value found in the email or in a picture's text. Every cell is editable.</p>
+</div>
+<datalist id="dl-err"></datalist><datalist id="dl-res"></datalist><datalist id="dl-cur"><option value="AUD"><option value="NZD"><option value="USD"><option value="PHP"></datalist>
+<datalist id="dl-proc"></datalist>
+<datalist id="dl-by"></datalist>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
+<script>
+/* ===== TCS error report (live): reads the emails ticked on the dashboard through the local backend ===== */
+var BACKEND="http://localhost:47615";
+var K=["no","rec","date","sup","supName","inv","invDate","po","vo","cur","amt","proc","err","desc","res","resDate","by","rem"];
+var H=["No","Record ID","Date Reported","Supplier No","Supplier Name","Invoice Number Processed","Invoice Date","PO number/RR","Voucher #","Cur","Inv Amt","TCS Processor","Error","Inview Error Description","Resolution","Date Resolved","Resolved by","Remarks"];
+var W=[46,82,92,76,190,160,92,120,82,72,82,92,190,330,300,92,84,150];
+var LISTS={cur:"dl-cur",proc:"dl-proc",err:"dl-err",res:"dl-res",by:"dl-by"};
+var NUMS={rec:1,date:1,sup:1,invDate:1,vo:1,cur:1,amt:1,resDate:1,po:1,inv:1};
+var ERR=["Incorrect Invoice Reference","Incorrect Supplier Code","Incorrect Supplier Currency","Incorrect Invoice Amount","Incorrect Invoice Date","Incorrect GL Coding","Incorrect Voucher Reference","Incorrect Rejection Message","Incorrect PO Matching","Others"];
+var R1="Notify TCS for tthe correct Rejection Message and Correct Rejection Code",R2="Request Voucher Reversal & TCS to reprocess correctly",R3="Notify TCS for the processing Error";
+var RES=[R1,"Ask for Voucher reversal and notify TCS for the processing Error",R2,R3,"Notify TCS and ask to provide a correct rejection","Notify TCS, invoice send for reversal and once reverse invoice will be reprocess","Notify TCS and process the invoice","Process the balance and notify TCS","Notify TCS and rectified by applying DR adjustment"];
+var RESBY={};          /* error -> most used resolution text (from the lists) */
+var SUP={};            /* supplier number -> name (from the lists, on this PC only) */
+var PROCN={};          /* processor first name (lower case) -> code */
+var BYS=["MJ"];
+var JOB=null,TOKEN="",ROWS=[],openSet={},listsInfo="",busy=false,stopped=false;
+try{JOB=JSON.parse(localStorage.getItem("mjTcsJob")||"null")}catch(e){JOB=null}
+
+function el(t,c,x){var e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e}
+function dateOut(s){if(!/^\d{4}-\d\d-\d\d$/.test(s))return s;var p=s.split("-");var m=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];return p[2]+"-"+m[+p[1]-1]+"-"+p[0].slice(2)}
+function dd(id,arr){var d=document.getElementById(id);d.textContent="";arr.forEach(function(v){var o=el('option');o.value=v;d.appendChild(o)})}
+var hd=document.getElementById('hd'),cg=document.getElementById('cg'),tb=document.getElementById('tb');
+H.forEach(function(h,i){hd.appendChild(el('th',null,h));var c=el('col');c.style.width=W[i]+'px';cg.appendChild(c)});
+hd.appendChild(el('th',null,'Checks'));cg.appendChild(el('col')).style.width='104px';
+
+/* ---------------- reading values out of an email + its pictures ---------------- */
+var MONI={jan:1,feb:2,mar:3,apr:4,may:5,jun:6,jul:7,aug:8,sep:9,oct:10,nov:11,dec:12};
+function iso(y,m,d){y=+y;if(y<100)y+=2000;m=+m;d=+d;if(m<1||m>12||d<1||d>31)return"";return y+"-"+(m<10?"0"+m:m)+"-"+(d<10?"0"+d:d)}
+function toIso(s){var m;s=String(s||"").trim();
+  if(m=s.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2}|\d{4})$/))return iso(m[3],m[2],m[1]);
+  if(m=s.match(/^(\d{1,2})[\s\-]([A-Za-z]{3})[a-z]*[\s\-,]+(\d{2}|\d{4})$/)){var mo=MONI[m[2].toLowerCase()];return mo?iso(m[3],mo,m[1]):""}
+  return""}
+function srcList(mail){
+  var a=[{t:(mail.subj||"")+"\n"+(mail.body||""),label:"Email text",i:-1,pic:false}];
+  (mail.pics||[]).forEach(function(p,i){var t=p.text!=null?p.text:p.ocr;if(t)a.push({t:String(t),label:(p.text!=null?p.cap:"Text read from "+shortCap(p.cap)),i:i,pic:true})});
+  return a}
+function shortCap(c){c=String(c||"");return c.length>30?c.slice(0,28)+"…":c}
+/* first match of any regex, looking in the sources in the order asked (pictures first or the email first) */
+function find(S,res,picsFirst){
+  var order=S.slice();if(picsFirst)order.sort(function(a,b){return (b.pic?1:0)-(a.pic?1:0)});
+  for(var i=0;i<order.length;i++)for(var j=0;j<res.length;j++){var m=order[i].t.match(res[j]);if(m&&m[1])return{v:m[1].trim(),s:order[i]}}
+  return null}
+var RX={
+ vo:[/\bV\.?O\.?\s?#\s?(\d{7})\b/i,/\bV#\s?(\d{7})\b/i,/Voucher\s*(?:No\.?|Number|#)?[:\s#]{0,4}(\d{7})\b/i],
+ rec:[/Record\s*ID[:\s]{0,4}(\d{7})\b/i,/Record\s*(?:No\.?|Number)[:\s]{0,4}(\d{7})\b/i],
+ sup:[/Supplier\s*(?:Code|No\.?|Number|ID)[:\s]{0,4}(\d{5})\b/i,/Supplier[:\s]{1,4}(\d{5})\b/i,/Vendor\s*(?:Code|No\.?|Number)?[:\s]{0,4}(\d{5})\b/i],
+ inv:[/Supplier\s*inv(?:oice)?\s*(?:no\.?|number)?[:\s]{0,4}((?=[A-Z0-9\/\-]*\d)[A-Z0-9][A-Z0-9\/\-]{3,24})/i,/Invoice\s*(?:No\.?|Number|#|Num)[:\s]{0,4}((?=[A-Z0-9\/\-]*\d)[A-Z0-9][A-Z0-9\/\-]{3,24})/i,/\bInv(?:oice)?\s*#?[:\s]{1,3}((?=[A-Z0-9\/\-]*\d)[A-Z0-9][A-Z0-9\/\-]{4,24})/i],
+ po:[/\bPO\s*(?:No\.?|Number|#)?[:\s]{0,4}(\d{6,7})\b/i,/Purchase\s*Order\s*(?:No\.?|Number)?[:\s]{0,4}(\d{6,7})\b/i],
+ rr:[/\bRR\s*(?:No\.?|#)?[:\s]{0,4}(\d{6})\b/i],
+ cur:[/\b(AUD|NZD|USD|PHP|EUR|GBP|SGD|CNY)\b/],
+ amt:[/(?:Recorded\s*amount|Invoice\s*total|Total\s*(?:amount\s*)?(?:due|payable)?|Amount\s*due|Balance\s*due)[^0-9\n]{0,14}(?:AUD|NZD|USD|\$)?\s*([\d,]+\.\d{2})\b/i],
+ invDate:[/Invoice\s*Date[:\s]{0,4}(\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{2,4}|\d{1,2}[\s\-][A-Za-z]{3,9}[\s\-,]+\d{2,4})/i],
+ proc:[/Entered\s*By[:\s]{0,4}([A-Za-z]{2}\d{2}[A-Za-z0-9])\b/i]
+};
+var ERRHINT=[
+ ["Incorrect Invoice Reference",/wrong invoice (?:no|number)|invoice (?:no|number|reference)|incorrect invoice ref/i],
+ ["Incorrect Supplier Code",/wrong (?:supplier|vendor)|incorrect (?:supplier|vendor)|supplier code/i],
+ ["Incorrect Supplier Currency",/currency|\bPHP\b|\bUSD\b.*wrong/i],
+ ["Incorrect Invoice Amount",/(?:wrong|incorrect) amount|amount (?:is )?(?:incorrect|wrong)|short pay|underpa|overpa|processed amount/i],
+ ["Incorrect Invoice Date",/(?:wrong|incorrect) (?:invoice )?date|invoice date (?:is )?(?:incorrect|wrong)/i],
+ ["Incorrect GL Coding",/\bGL\b|gl cod|account cod|coding/i],
+ ["Incorrect Voucher Reference",/voucher ref/i],
+ ["Incorrect Rejection Message",/rejection|rejected|reject code|inview/i],
+ ["Incorrect PO Matching",/\bPO\b.*(?:match|qty|quantity|price)|three.?way|quantity|price on po/i]
+];
+function guessErr(text){for(var i=0;i<ERRHINT.length;i++)if(ERRHINT[i][1].test(text))return ERRHINT[i][0];return"Others"}
+function topPart(body){
+  var b=String(body||"").replace(/\r/g,"");
+  var cut=b.search(/\n\s*(?:From|Sent|On .{3,60} wrote|De|Von)\s*:|\n\s*-{3,}\s*(?:Original|Forwarded)|\n\s*_{5,}/i);
+  if(cut>40)b=b.slice(0,cut);
+  b=b.replace(/^\s*(?:hi|hello|dear|good (?:morning|afternoon))[^\n]{0,40}\n+/i,"").replace(/\n\s*(?:thanks|thank you|regards|best regards|kind regards|cheers)[\s\S]*$/i,"");
+  return b.replace(/\s+/g," ").trim()}
+function extract(row,mail){
+  var d=row.d,S=srcList(mail),src={},ck=[],f=[],fromPic=false;
+  function put(k,hit,label,picsFirst){
+    if(!hit)return false;
+    d[k]=hit.v;src[k]=[label||hit.s.label,hit.s.i];if(hit.s.pic){ck.push(k);fromPic=true}return true}
+  put("vo",find(S,RX.vo,false));
+  put("rec",find(S,RX.rec,true));
+  put("sup",find(S,RX.sup,true));
+  put("inv",find(S,RX.inv,true));
+  var po=find(S,RX.po,true),rr=find(S,RX.rr,true);
+  if(po||rr){d.po=(po?po.v:"")+(po&&rr?" / ":"")+(rr?"RR "+rr.v:"");var h=po||rr;src.po=[h.s.label,h.s.i];if(h.s.pic){ck.push("po");fromPic=true}}
+  put("cur",find(S,RX.cur,true));
+  var am=find(S,RX.amt,true);if(am){d.amt=am.v;src.amt=[am.s.label,am.s.i];ck.push("amt");fromPic=true}
+  var idt=find(S,RX.invDate,true);if(idt){var iv=toIso(idt.v);if(iv){d.invDate=iv;src.invDate=[idt.s.label,idt.s.i];if(idt.s.pic)ck.push("invDate")}}
+  var pr=find(S,RX.proc,true);if(pr){d.proc=pr.v.toUpperCase();src.proc=[pr.s.label,pr.s.i];ck.push("proc");fromPic=true}
+  else{var low=(mail.body||"").toLowerCase();Object.keys(PROCN).some(function(n){if(n.length>3&&new RegExp("\\b"+n+"\\b").test(low)){d.proc=PROCN[n];src.proc=["Email text (name)",-1];return true}return false})}
+  if(d.sup&&SUP[d.sup]){d.supName=SUP[d.sup];src.supName=["Supplier list",-1]}
+  var top=topPart(mail.body),all=(mail.subj||"")+" "+top;
+  d.err=guessErr(all);src.err=["Guessed from the wording",-1];ck.push("err");
+  d.desc=top.length>260?top.slice(0,257)+"…":top;if(d.desc)src.desc=["Email text",-1];
+  d.res=/revers/i.test(all)?R2:(RESBY[d.err]||(d.err==="Incorrect Rejection Message"?R1:R3));src.res=["Guessed from the Error",-1];ck.push("res");
+  d.by=localStorage.getItem("mjTcsBy")||"MJ";
+  /* things to check */
+  [["sup","Supplier number"],["inv","Invoice number"],["amt","Amount"],["cur","Currency"],["vo","Voucher number"]].forEach(function(x){if(!d[x[0]]){f.push([x[1]+" was not found in the email or its pictures. Type it in."]);ck.push(x[0])}});
+  if(d.sup&&!SUP[d.sup]){f.push(["Supplier "+d.sup+" is not in the supplier list."]);ck.push("sup")}
+  if(fromPic)f.push(["Digits read from pictures can be wrong. Compare each one with its picture (click its source button below)."]);
+  (mail.notes||[]).forEach(function(n){f.push([n])});
+  if(!(mail.pics||[]).length)f.push(["This email has no pictures or readable attachments. Supplier, amount and currency may be in the original thread."]);
+  row.src=src;row.ck=ck.filter(function(k,i){return ck.indexOf(k)===i});row.f=f}
+
+/* ---------------- rows: one per ticked email, filled in one at a time ---------------- */
+function newRow(j,i){
+  var d={};K.forEach(function(k){d[k]=""});d.no=i+1;d.date=String(j.recv||"").slice(0,10);
+  return{d:d,src:{},ck:[],f:[],job:j,st:"wait",msg:"",pic:0,zoom:1,e:{subj:j.subj||"",frm:j.from||"",when:j.recv||"",body:"",atts:[],pics:[]}}}
+function api(p){return fetch(BACKEND+p,{cache:"no-store"}).then(function(r){if(!r.ok)throw new Error("HTTP "+r.status);return r.json()})}
+function applyLists(L){
+  if(!L||!L.found){return false}
+  SUP={};(L.suppliers||[]).forEach(function(r){if(r[0])SUP[String(r[0]).trim()]=String(r[1]||"").trim()});
+  var rs=[];RESBY={};(L.resolutions||[]).forEach(function(r){if(r[2]&&String(r[4]||"Y").toUpperCase()!=="N"){rs.push(r[2]);if(r[1]&&!RESBY[r[1]])RESBY[r[1]]=r[2]}});if(rs.length)RES=rs;
+  if((L.errors||[]).length)ERR=L.errors.map(function(r){return r[0]}).filter(Boolean);
+  PROCN={};var pc=[];(L.procs||[]).forEach(function(r){if(r[0]){pc.push(r[0]);if(r[1])PROCN[String(r[1]).trim().toLowerCase()]=r[0]}});if(pc.length)dd("dl-proc",pc);
+  if((L.by||[]).length){BYS=L.by.map(function(r){return r[0]}).filter(Boolean);dd("dl-by",BYS)}
+  dd("dl-err",ERR);dd("dl-res",RES);
+  listsInfo=Object.keys(SUP).length.toLocaleString()+" suppliers";return true}
+function loadListsFromFile(file){
+  if(typeof ExcelJS==="undefined"){return Promise.reject(new Error("Excel tool did not load"))}
+  return file.arrayBuffer().then(function(buf){var wb=new ExcelJS.Workbook();return wb.xlsx.load(buf)}).then(function(wb){
+    function grid(n){var ws=wb.getWorksheet(n),o=[];if(!ws)return o;ws.eachRow(function(r,ri){if(ri===1)return;var a=[];for(var c=1;c<=5;c++){var v=r.getCell(c).value;if(v&&typeof v==="object"&&v.result!=null)v=v.result;a.push(v==null?"":String(v))}o.push(a)});return o}
+    var L={found:true,suppliers:grid("Suppliers"),resolutions:grid("Resolutions"),errors:grid("Errors"),procs:grid("TCS processors"),by:grid("Resolved by")};
+    if(!L.suppliers.length)throw new Error("No Suppliers sheet in that file");
+    applyLists(L);return L})}
+
+function fetchRow(r){
+  r.st="load";schedule();
+  return api("/tcs/mail?id="+encodeURIComponent(r.job.id)+"&mb="+encodeURIComponent(r.job.mb||"")+"&token="+encodeURIComponent(TOKEN)).then(function(m){
+    if(!m.ok){r.st="err";r.msg=m.msg||"Could not read this email";return}
+    r.e={subj:m.subj||r.e.subj,frm:m.from||r.e.frm,when:m.when||r.e.when,body:m.body||"",atts:m.atts||[],pics:m.pics||[]};
+    r.mail=m;extract(r,m);r.st="ok"
+  }).catch(function(){r.st="err";r.msg="The backend window is closed or restarted. Run the .bat, then press Generate TCS report again."}).then(function(){schedule()})}
+function runAll(){
+  if(busy)return;busy=true;stopped=false;
+  var i=0;
+  (function next(){
+    if(stopped||i>=ROWS.length){busy=false;schedule(true);return}
+    var r=ROWS[i++];if(r.st==="ok"){next();return}
+    fetchRow(r).then(function(){if(r.st==="err"&&/backend window/.test(r.msg)){stopped=true;busy=false;schedule(true);return}next()})
+  })()}
+
+/* ---------------- viewer, source log, table (same as the report preview) ---------------- */
+function ftype(p){if(p.ft)return p.ft;var c=(p.cap||'').toLowerCase();if(/pdf/.test(c))return'PDF';if(/tif/.test(c))return'TIF';return'IMG'}
+function hl(parent,text,vals){
+  var vs=vals.filter(function(v){return v&&String(v).length>=4&&text.indexOf(v)>=0});
+  if(!vs.length){parent.textContent=text;return}
+  var re=new RegExp('('+vs.map(function(v){return String(v).replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}).join('|')+')','g');
+  text.split(re).forEach(function(part,i){if(i%2){parent.appendChild(el('mark',null,part))}else if(part){parent.appendChild(document.createTextNode(part))}});
+}
+function vals(r){var d=r.d,o=[d.vo,d.po,d.inv,d.rec,d.amt,d.sup];String(d.inv).split('/').forEach(function(x){o.push(x)});String(d.po).split(/ \/ |\s+/).forEach(function(x){o.push(x)});return o}
+function viewer(r){
+  var pane=el('div','pane'),n=r.e.pics.length;
+  var h=el('div','ph');h.appendChild(el('b',null,'Attachments ('+n+')'));h.appendChild(el('span',null,'pictures, PDF and TIF pages, Excel, Word, TXT'));pane.appendChild(h);
+  var th=el('div','thumbs'),vt=el('div','vt'),port=el('div','port'),oc=el('details','ocr');
+  var zl=el('span','zl','100%'),cp=el('span','cp','');
+  var bOut=el('button',null,'−'),bIn=el('button',null,'+'),bFit=el('button',null,'Fit');
+  bOut.setAttribute('aria-label','Zoom out');bIn.setAttribute('aria-label','Zoom in');
+  [bOut,zl,bIn,bFit,cp].forEach(function(x){vt.appendChild(x)});
+  var img=null,pre=null;
+  function apply(){var z=r.zoom;zl.textContent=Math.round(z*100)+'%';if(img)img.style.width=(z*100)+'%';if(pre)pre.style.fontSize=(12*z)+'px'}
+  function setZ(z){r.zoom=Math.max(.4,Math.min(8,z));apply()}
+  function show(i){
+    r.pic=i;port.textContent='';img=null;pre=null;oc.textContent='';
+    th.querySelectorAll('button').forEach(function(b,j){b.classList.toggle('on',j===i)});
+    var p=r.e.pics[i];if(!p){port.appendChild(el('pre',null,'No attachments in this email.'));oc.hidden=true;return}
+    cp.textContent=ftype(p)+' · '+p.cap;
+    if(p.text!=null){pre=el('pre',null,p.text);port.appendChild(pre)}else{img=el('img');img.src=p.src;img.alt=p.cap;img.draggable=false;port.appendChild(img)}
+    apply();
+    if(p.ocr){oc.appendChild(el('summary',null,'Text read from this page'));var o=el('div');hl(o,p.ocr,vals(r));oc.appendChild(o);oc.hidden=false}else oc.hidden=true;
+  }
+  r.e.pics.forEach(function(p,i){var b=el('button');b.setAttribute('aria-label',p.cap);b.title=p.cap;
+    if(p.text!=null||!p.src){b.appendChild(el('div','tx',ftype(p)))}else{var im=el('img');im.src=p.src;im.alt='';b.appendChild(im);b.appendChild(el('span','ft',ftype(p)))}
+    b.addEventListener('click',function(){show(i)});th.appendChild(b)});
+  bOut.addEventListener('click',function(){setZ(r.zoom/1.25)});bIn.addEventListener('click',function(){setZ(r.zoom*1.25)});bFit.addEventListener('click',function(){setZ(1);port.scrollTo(0,0)});
+  port.addEventListener('wheel',function(e){if(e.ctrlKey||e.metaKey){e.preventDefault();setZ(r.zoom*(e.deltaY<0?1.15:1/1.15))}},{passive:false});
+  port.addEventListener('dblclick',function(){setZ(r.zoom>1.4?1:2.2)});
+  var dn=null;
+  port.addEventListener('pointerdown',function(e){if(e.button!==0)return;dn={x:e.clientX,y:e.clientY,l:port.scrollLeft,t:port.scrollTop};port.classList.add('drag');try{port.setPointerCapture(e.pointerId)}catch(x){}});
+  port.addEventListener('pointermove',function(e){if(!dn)return;port.scrollLeft=dn.l-(e.clientX-dn.x);port.scrollTop=dn.t-(e.clientY-dn.y)});
+  function up(){dn=null;port.classList.remove('drag')}
+  port.addEventListener('pointerup',up);port.addEventListener('pointercancel',up);
+  pane.appendChild(th);pane.appendChild(vt);pane.appendChild(port);pane.appendChild(oc);
+  r._show=show;show(Math.min(r.pic,Math.max(0,n-1)));
+  return pane;
+}
+function srcLog(r){
+  var c=el('div','con'),ch=el('div','ch');ch.appendChild(el('span',null,'Source log · row '+r.d.no));ch.appendChild(el('span',null,Object.keys(r.src).length+' values traced'));ch.appendChild(el('span',null,r.f.length+' to check'));c.appendChild(ch);
+  var cb=el('div','cb');
+  Object.keys(r.src).forEach(function(k){var s=r.src[k],ln=el('div','ln');ln.appendChild(el('span','k',H[K.indexOf(k)]));ln.appendChild(el('span','v',r.d[k]||'(empty)'));
+    if(s[1]>=0){var b=el('button',null,s[0]+' ›');b.title='Open this picture';b.addEventListener('click',function(){r.zoom=1;r._show&&r._show(Math.min(s[1],r.e.pics.length-1))});ln.appendChild(b)}else ln.appendChild(el('span','em',s[0]));cb.appendChild(ln)});
+  r.f.forEach(function(x){cb.appendChild(el('div','cw',x[0]))});
+  if(!r.f.length)cb.appendChild(el('div','ln','Nothing to check.'));
+  c.appendChild(cb);return c;
+}
+var pend=null;
+function schedule(now){clearTimeout(pend);pend=setTimeout(function(){var a=document.activeElement;if(a&&a.tagName==="INPUT"&&tb.contains(a)&&!now){schedule();return}render();stats()},now?0:350)}
+function render(){
+  tb.textContent='';
+  if(!ROWS.length){var tr=el('tr'),td=el('td','empty');td.colSpan=H.length+1;td.textContent=JOB?'No emails were sent to this report.':'Nothing to show yet. On the MJ Dashboard, tick the TCS error categories and press Generate TCS report.';tr.appendChild(td);tb.appendChild(tr);return}
+  ROWS.forEach(function(r,i){
+    var tr=el('tr','r'+(openSet[i]?' open':''));
+    K.forEach(function(k,ci){
+      var td=el('td');
+      if(k==='no'){td.className='t0';var b=el('button','tog');b.appendChild(el('span','chev','›'));b.appendChild(document.createTextNode(' '+r.d.no));b.setAttribute('aria-label','Show or hide the email for row '+r.d.no);b.addEventListener('click',function(){openSet[i]=!openSet[i];render()});td.appendChild(b)}
+      else{
+        var inp=el('input',(NUMS[k]?'num':'')+(r.ck.indexOf(k)>=0?' ck':''));
+        inp.value=(k==='date'||k==='invDate'||k==='resDate')?dateOut(r.d[k]):r.d[k];
+        inp.setAttribute('aria-label',H[ci]+' row '+r.d.no);
+        if(LISTS[k])inp.setAttribute('list',LISTS[k]);
+        inp.addEventListener('input',function(){r.d[k]=inp.value;inp.classList.remove('ck');if(k==='sup'){var n=SUP[inp.value.trim()];if(n){r.d.supName=n;tr.children[4].firstChild.value=n}}});
+        td.appendChild(inp)}
+      tr.appendChild(td)});
+    var tk=el('td','t0'),w=r.f.length,txt,cls='chk';
+    if(r.st==="wait"){txt='waiting';cls+=' ok'}else if(r.st==="load"){txt='reading…';cls+=' ok'}else if(r.st==="err"){txt='failed'}else{txt=w?w+' to check':'clear';if(!w)cls+=' ok'}
+    var chip=el('span',cls,txt);if(r.msg)chip.title=r.msg;tk.appendChild(chip);tr.appendChild(tk);
+    tb.appendChild(tr);
+    if(openSet[i]){
+      var dr=el('tr','d'),td=el('td');td.colSpan=H.length+1;var wrap=el('div','dgw'),g=el('div','dg');
+      var L=el('div','pane');
+      var lh=el('div','ph');lh.appendChild(el('b',null,r.e.subj));lh.appendChild(el('span',null,'From '+r.e.frm+' · '+r.e.when));L.appendChild(lh);
+      var bd=el('div','body');
+      if(r.st==="err"){bd.textContent=r.msg}else if(r.st!=="ok"){bd.textContent='Reading this email, its pictures and attachments…'}else hl(bd,r.e.body,vals(r));
+      L.appendChild(bd);
+      if(r.e.atts.length)L.appendChild(el('div','att','Attached files: '+r.e.atts.join(' · ')));
+      g.appendChild(L);g.appendChild(viewer(r));wrap.appendChild(g);if(r.st==="ok")wrap.appendChild(srcLog(r));td.appendChild(wrap);dr.appendChild(td);tb.appendChild(dr);
+    }
+  });
+}
+function stats(){
+  var tot=ROWS.length,done=ROWS.filter(function(r){return r.st==="ok"}).length,chk=ROWS.filter(function(r){return r.st==="ok"&&r.f.length}).length,pics=0,inList=0;
+  ROWS.forEach(function(r){pics+=r.e.pics.length;if(SUP[r.d.sup])inList++});
+  var s=document.getElementById('stats');s.textContent='';
+  [["emails",done+"/"+tot,""],["pictures and pages",pics,""],["to check",chk,"warn"],["suppliers in list",Object.keys(SUP).length?inList+"/"+tot:"no list","warn"]].forEach(function(t){var d=el('span','st '+(t[2]&&t[0]==="suppliers in list"&&!Object.keys(SUP).length?'warn':(t[0]==="to check"?'warn':'')));d.appendChild(el('b',null,String(t[1])));d.appendChild(document.createTextNode(t[0]));s.appendChild(d)});
+  var msg=document.getElementById('stat');
+  var left=ROWS.filter(function(r){return r.st==="wait"||r.st==="load"}).length;
+  msg.textContent=left?"Reading emails… "+(tot-left)+" of "+tot:(ROWS.some(function(r){return r.st==="err"})?"Some emails could not be read":"");
+}
+document.getElementById('expAll').addEventListener('click',function(){var all=ROWS.every(function(_,i){return openSet[i]});ROWS.forEach(function(_,i){openSet[i]=!all});this.textContent=all?'Open all rows':'Close all rows';render()});
+document.getElementById('retry').addEventListener('click',function(){ROWS.forEach(function(r){if(r.st==="err")r.st="wait"});start()});
+
+/* ---------------- Excel export: same layout as the 2026 sheet of the TCS PROCESSING ERROR workbook ---------------- */
+var MON={jan:0,feb:1,mar:2,apr:3,may:4,jun:5,jul:6,aug:7,sep:8,oct:9,nov:10,dec:11};
+function pd(v){v=String(v==null?"":v).trim();if(!v)return null;var m,y;
+  if(m=v.match(/^(\d{4})-(\d\d)-(\d\d)$/))return new Date(Date.UTC(+m[1],+m[2]-1,+m[3]));
+  if(m=v.match(/^(\d{1,2})[-\s\/]([A-Za-z]{3})[a-z]*[-\s\/](\d{2}|\d{4})$/)){y=+m[3];if(y<100)y+=2000;return new Date(Date.UTC(y,MON[m[2].toLowerCase()],+m[1]))}
+  if(m=v.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})$/)){y=+m[3];if(y<100)y+=2000;return new Date(Date.UTC(y,+m[2]-1,+m[1]))}
+  return null}
+function pn(v){var s=String(v==null?"":v).replace(/,/g,"").trim();return /^-?\d+(\.\d+)?$/.test(s)?Number(s):null}
+var LEG=["Incorrect Invoice Reference","Incorrect Supplier Code","Incorrect Supplier Currency","Incorrect Invoice Amount","Incorrect invoice Date","Incorrect GL Coding","Incorrect voucher reference","Incorrect Rejection Message","Incorrect PO Matching","Others"];
+var XH=["No","","Record ID","Date Reported","Supplier Number","Supplier Name","Invoice Number Processed","Invoice Date","PO number/RR","Voucher #","Cur","Inv Amt","TCS Processor","Error","Inview Error Description","Resolution","Date Resolved","Resolved by/ Account Owner","Remarks"];
+var XW=[7.4,6.4,13.7,13.7,14.4,35.6,26,14.7,14.7,13,13,11,16,25,42.7,75.9,15.6,16.6,33.1];
+var XK=["no",null,"rec","date","sup","supName","inv","invDate","po","vo","cur","amt","proc","err","desc","res","resDate","by","rem"];
+var XC={3:1,4:1,5:1,7:1,8:1,9:1,10:1,11:1,12:1,13:1,17:1,18:1};
+function buildWb(X,rows){
+  var wb=new X.Workbook(),ws=wb.addWorksheet("2026",{views:[{zoomScale:80}]});
+  var F={name:"Calibri",size:10},FB={name:"Calibri",size:10,bold:true},TH={style:"thin"},BD={top:TH,left:TH,bottom:TH,right:TH};
+  XW.forEach(function(w,i){ws.getColumn(i+1).width=w});
+  var a1=ws.getCell("A1");a1.value="Error";a1.font=FB;a1.alignment={vertical:"middle"};
+  LEG.forEach(function(e,i){var c=ws.getCell("C"+(i+1));c.value=e;c.font=F;c.alignment={horizontal:"left",vertical:"middle"}});
+  var hr=ws.getRow(12);hr.height=35.25;
+  XH.forEach(function(h,i){var c=hr.getCell(i+1);c.value=h||null;c.font=FB;c.border=BD;c.alignment={horizontal:"center",vertical:"middle",wrapText:true}});
+  rows.forEach(function(r,ri){
+    var row=ws.getRow(13+ri),long=String(r.d.desc).length>70||String(r.d.res).length>110;row.height=long?30:18;
+    XK.forEach(function(k,ci){
+      var col=ci+1,c=row.getCell(col),v=k?r.d[k]:"";
+      if(k==="no")c.value=ri+1;
+      else if(k==="date"||k==="invDate"||k==="resDate"){var d=pd(v);if(d){c.value=d;c.numFmt="[$-409]dd\\-mmm\\-yy;@"}else if(v)c.value=v}
+      else if(k==="sup"||k==="rec"||k==="vo"||k==="amt"){var n=pn(v);if(n!=null){c.value=n;if(k==="sup")c.numFmt="0"}else if(v)c.value=v}
+      else if(v)c.value=v;
+      c.font=F;c.border=BD;
+      var al={vertical:"middle"};if(XC[col])al.horizontal="center";if(col===6||col===14)al.horizontal="left";if(col===15||col===16)al.wrapText=true;c.alignment=al;
+    });
+  });
+  ws.autoFilter="A12:S"+(12+Math.max(1,rows.length));
+  return wb}
+var xbtn=document.getElementById('exp');
+function say(m){xbtn.textContent=m;setTimeout(function(){xbtn.textContent='Export to Excel'},2600)}
+xbtn.addEventListener('click',async function(){
+  if(typeof ExcelJS==='undefined'){say('Excel tool did not load');return}
+  if(!ROWS.length){say('No rows yet');return}
+  var d=new Date(),p=function(n){return n<10?"0"+n:""+n};
+  var fname="TCS PROCESSING ERROR 2026 export "+d.getFullYear()+p(d.getMonth()+1)+p(d.getDate())+".xlsx";
+  try{
+    var buf=await buildWb(ExcelJS,ROWS).xlsx.writeBuffer();
+    var blob=new Blob([buf],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});
+    var a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=fname;document.body.appendChild(a);a.click();
+    setTimeout(function(){URL.revokeObjectURL(a.href);a.remove()},800);
+    say('Exported '+ROWS.length+' rows')
+  }catch(e){say('Export failed. Try again')}
+});
+/* full screen */
+var fsBtn=document.getElementById('fs'),fsOn=false;
+function setFs(on){fsOn=on;document.body.classList.toggle('fs',on);fsBtn.textContent=on?'Exit full screen':'Full screen';fsBtn.setAttribute('aria-pressed',on?'true':'false')}
+fsBtn.addEventListener('click',function(){
+  if(fsOn){setFs(false);try{if(document.fullscreenElement)document.exitFullscreen()}catch(e){}return}
+  setFs(true);
+  try{var p=document.documentElement.requestFullscreen&&document.documentElement.requestFullscreen();if(p&&p.catch)p.catch(function(){})}catch(e){}
+});
+document.addEventListener('fullscreenchange',function(){if(!document.fullscreenElement&&fsOn)setFs(false)});
+function setTheme(t){document.documentElement.setAttribute('data-theme',t);try{localStorage.setItem('mjTheme',t)}catch(e){}document.querySelectorAll('.tbtn').forEach(function(b){b.setAttribute('aria-checked',b.getAttribute('data-t')===t?'true':'false')})}
+document.querySelectorAll('.tbtn').forEach(function(b){b.addEventListener('click',function(){setTheme(b.getAttribute('data-t'))})});
+setTheme(document.documentElement.getAttribute('data-theme'));
+
+/* supplier list picker (fallback when the backend cannot find TCS Lookup Lists.xlsx) */
+var pick=document.getElementById('pick'),pickIn=document.getElementById('pickIn');
+pick.addEventListener('click',function(){pickIn.click()});
+pickIn.addEventListener('change',function(){
+  var f=pickIn.files[0];if(!f)return;
+  loadListsFromFile(f).then(function(){pick.textContent='Suppliers loaded';ROWS.forEach(function(r){if(r.st==="ok")extract(r,r.mail)});schedule(true)}).catch(function(e){pick.textContent='Could not read that file'});
+});
+
+/* ---------------- start ---------------- */
+function start(){
+  if(!JOB||!JOB.rows||!JOB.rows.length){stats();render();return}
+  TOKEN=JOB.token||"";
+  var go=function(){runAll()};
+  api("/tcs/lists?token="+encodeURIComponent(TOKEN)).then(function(L){
+    if(applyLists(L)){pick.hidden=true}else{pick.hidden=false}
+  }).catch(function(){}).then(function(){stats();go()})}
+if(JOB&&JOB.rows&&ROWS.length===0){JOB.rows.forEach(function(j,i){ROWS.push(newRow(j,i))});openSet[0]=true}
+render();stats();start();
+</script>
+</body>
+</html>
