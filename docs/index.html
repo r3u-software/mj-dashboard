@@ -207,6 +207,8 @@
   .gdate{color:var(--muted);font-size:12.5px;min-width:82px;text-align:right}
   .erow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center;padding:8px 6px 8px 22px;border-top:1px dashed var(--line);font-size:13px;overflow-wrap:anywhere}
   .flat .erow{padding-left:6px}
+  .erow.sel{grid-template-columns:auto minmax(0,1fr) auto;padding-left:6px}
+  .erow.sel input{width:17px;height:17px;margin:0;accent-color:var(--accent);cursor:pointer}
   .erow small{display:block;color:var(--muted);font-size:12px;margin-top:1px}
   .pill{display:inline-block;font-size:11px;border-radius:999px;padding:0 8px;color:#fff;margin-right:6px;line-height:17px;vertical-align:1px}
   .open{display:inline-flex;align-items:center;gap:6px;text-decoration:none;color:var(--text);background:var(--card2);border:1px solid var(--accent);border-radius:9px;padding:5px 11px;font-size:12.5px;white-space:nowrap;transition:background .15s,color .15s}
@@ -350,12 +352,14 @@
         <div class="trow">
           <div class="searchbox"><input type="search" id="q" placeholder="Search email subjects (you can paste a full subject)" autocomplete="off" aria-label="Search email subjects"><button id="qClear" hidden>Clear</button></div>
           <span class="muted" id="fInfo"></span>
+          <button class="primary" id="btnSearchTcs" hidden>Generate TCS report</button>
         </div>
       </section>
 
       <section class="card rise" id="searchCard" hidden>
         <div class="chead">
           <div><h2 id="sTitle"></h2><div class="muted" id="sSub"></div></div>
+          <button id="btnSearchAll" hidden>Tick all matches</button>
           <button id="btnSearchCsv">Download these results (CSV)</button>
         </div>
         <div class="flat" id="sList"></div>
@@ -893,8 +897,16 @@ window.CATEGORY_RULES=[
       finish("Backend window is closed. Run the .bat again.",true);
     });
   }
+  var tcsPick={};
   function emailRow(r,q,showCat){
     var row=mk("div","erow");
+    if(showCat&&r.EntryID&&/^[0-9A-Fa-f]+$/.test(r.EntryID)){
+      row.className="erow sel";
+      var pc=document.createElement("input");pc.type="checkbox";pc.checked=!!tcsPick[r.EntryID];
+      pc.setAttribute("aria-label","Tick this email for the TCS report");
+      pc.addEventListener("change",function(){if(pc.checked)tcsPick[r.EntryID]=r;else delete tcsPick[r.EntryID];updateSearchTcs()});
+      row.appendChild(pc);
+    }
     var left=mk("div","etext");
     var subj=mk("div","esub");
     addHl(subj,String(r.Subject||""),q);
@@ -919,17 +931,25 @@ window.CATEGORY_RULES=[
     }
     return row;
   }
+  var searchHitsNow=[];
+  function updateSearchTcs(){
+    var n=Object.keys(tcsPick).length,b=$("btnSearchTcs");
+    b.hidden=!n;b.textContent="Generate TCS report ("+num(n)+")";b.disabled=!token;
+    var a=$("btnSearchAll");
+    if(a){var all=searchHitsNow.length&&searchHitsNow.every(function(r){return tcsPick[r.EntryID]});a.hidden=!searchHitsNow.length;a.textContent=all?"Untick all matches":"Tick all matches"}
+  }
   function renderSearch(){
     var qraw=$("q").value,q=norm(qraw);
     $("qClear").hidden=!q;
     var card=$("searchCard");
-    if(!q){card.hidden=true;return}
+    if(!q){card.hidden=true;searchHitsNow=[];updateSearchTcs();return}
     var hits=searchHits();
     hits.sort(function(a,b){return String(b.Received).localeCompare(String(a.Received))});
     card.hidden=false;
     $("sTitle").textContent=num(hits.length)+" email"+(hits.length===1?"":"s")+" match \u201c"+clip(qraw.trim(),70)+"\u201d";
     $("sSub").textContent="Subject search \u00b7 newest first"+(model.from||model.to?" \u00b7 inside the selected date range":"");
     $("btnSearchCsv").hidden=!hits.length;
+    searchHitsNow=hits;updateSearchTcs();
     var box=$("sList");clear(box);
     if(!hits.length){box.appendChild(mk("div","muted","No subjects match."));return}
     var LIM=200;
@@ -1364,8 +1384,7 @@ window.CATEGORY_RULES=[
     b.textContent="Generate TCS report"+(n?" ("+num(n)+")":"");
     b.disabled=!n||!token;
   }
-  $("btnTcs").addEventListener("click",function(){
-    var rows=tcsRows();
+  function openTcsReport(rows){
     if(!rows.length||!token)return;
     var extra=0;
     if(rows.length>TCS_MAX){extra=rows.length-TCS_MAX;rows=rows.slice(rows.length-TCS_MAX)}
@@ -1375,6 +1394,17 @@ window.CATEGORY_RULES=[
     var w=window.open(new URL("tcs.html",location.href).href,"_blank");
     if(!w)toast("The browser blocked the new tab. Allow pop-ups for this page and press the button again.");
     else if(extra)toast("Only the newest "+TCS_MAX+" emails were sent. "+num(extra)+" older ones were left out.");
+  }
+  $("btnTcs").addEventListener("click",function(){openTcsReport(tcsRows())});
+  $("btnSearchTcs").addEventListener("click",function(){
+    var out=Object.keys(tcsPick).map(function(k){return tcsPick[k]});
+    out.sort(function(a,b){return String(a.Received)<String(b.Received)?-1:1});
+    openTcsReport(out);
+  });
+  $("btnSearchAll").addEventListener("click",function(){
+    var all=searchHitsNow.length&&searchHitsNow.every(function(r){return tcsPick[r.EntryID]});
+    searchHitsNow.forEach(function(r){if(!r.EntryID)return;if(all)delete tcsPick[r.EntryID];else tcsPick[r.EntryID]=r});
+    renderSearch();
   });
 
   var rz=null;
