@@ -316,7 +316,7 @@ function Route-Request($ssl, [string]$method, [string]$target, $hdr) {
             else { Send-Resp $ssl 200 "OK" $json ('{"ok":false,"msg":' + (Json-Str $res.msg) + '}') $origin }
         }
         "/tcs/lists" {
-            Send-Resp $ssl 200 "OK" $json (Get-TcsLists) $origin
+            Send-Resp $ssl 200 "OK" $json (Get-TcsLists ([string]$q["src"])) $origin
         }
         default { Send-Resp $ssl 404 "Not Found" $json '{"error":"not found"}' $origin }
     }
@@ -863,7 +863,26 @@ function Read-XlsxGrid([string]$path, [string[]]$want) {
     return $out
 }
 
-function Get-TcsLists {
+# download the list from a "anyone with the link" Google Drive file (link pasted on the report page; nothing is stored in the repo)
+function Get-DriveList([string]$src) {
+    $m = [regex]::Match($src, '/d/([A-Za-z0-9_-]{20,90})')
+    if (-not $m.Success) { $m = [regex]::Match($src, '[?&]id=([A-Za-z0-9_-]{20,90})') }
+    if (-not $m.Success -and $src -match '^[A-Za-z0-9_-]{20,90}$') { $id = $src } elseif ($m.Success) { $id = $m.Groups[1].Value } else { return $null }
+    $tmp = Join-Path $env:TEMP "MJ_Dashboard\TCS Lookup Lists (Drive).xlsx"
+    try {
+        New-Item -ItemType Directory -Force (Split-Path $tmp) | Out-Null
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        $wc = New-Object Net.WebClient
+        $wc.DownloadFile("https://drive.google.com/uc?export=download&id=" + $id, $tmp)
+        $b = [IO.File]::ReadAllBytes($tmp)
+        if ($b.Length -gt 4 -and $b[0] -eq 0x50 -and $b[1] -eq 0x4B) { return $tmp }
+        $script:driveErr = "The Drive link did not give an Excel file. In Drive, open the file, press Share and set General access to Anyone with the link."
+    } catch { $script:driveErr = "Could not download from Drive: " + $_.Exception.Message }
+    return $null
+}
+
+function Get-TcsLists([string]$src) {
+    $script:driveErr = ""
     $name = "TCS Lookup Lists.xlsx"
     $cands = @()
     if ($TcsLists) { $cands += $TcsLists }
@@ -876,8 +895,10 @@ function Get-TcsLists {
     $cands += (Join-Path $env:USERPROFILE ("Google Drive\My Drive\" + $sub))
     foreach ($dl in [char[]]"GHIJKLMNOPQRSTUVWXYZ") { $cands += ($dl + ":\My Drive\" + $sub) }
     $cands += (Join-Path $env:USERPROFILE ("Downloads\" + $name))
-    $path = $cands | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } | Select-Object -First 1
-    if (-not $path) { return '{"found":false,"looked":[' + (($cands | Where-Object { $_ } | ForEach-Object { Json-Str $_ }) -join ',') + ']}' }
+    $path = $null
+    if ($src) { $path = Get-DriveList $src }
+    if (-not $path) { $path = $cands | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } | Select-Object -First 1 }
+    if (-not $path) { return '{"found":false,"error":' + (Json-Str $script:driveErr) + '}' }
     try {
         $g = Read-XlsxGrid $path @("Suppliers", "Resolutions", "Errors", "TCS processors", "Resolved by")
         $sb = New-Object System.Text.StringBuilder

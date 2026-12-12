@@ -125,6 +125,7 @@ body.fs .page{padding:4px 4px 8px}
   <span class="msg" id="stat" role="status"></span>
   <div class="sp"></div>
   <button id="retry">Retry failed</button>
+  <button id="pickLink" hidden>Supplier list: Drive link…</button>
   <button id="pick" hidden>Load supplier list…</button><input type="file" id="pickIn" accept=".xlsx" hidden>
   <button id="fs" aria-pressed="false">Full screen</button>
   <button id="expAll">Open all rows</button>
@@ -450,6 +451,17 @@ document.querySelectorAll('.tbtn').forEach(function(b){b.addEventListener('click
 setTheme(document.documentElement.getAttribute('data-theme'));
 
 /* supplier list picker (fallback when the backend cannot find TCS Lookup Lists.xlsx) */
+var pickLink=document.getElementById('pickLink');
+pickLink.addEventListener('click',function(){
+  var v=prompt('Paste the Google Drive link of TCS Lookup Lists.xlsx (the file, shared as Anyone with the link):',localStorage.getItem('mjTcsListSrc')||'');
+  if(v==null)return;
+  try{localStorage.setItem('mjTcsListSrc',v.trim())}catch(e){}
+  pickLink.textContent='Loading from Drive…';
+  api('/tcs/lists?token='+encodeURIComponent(TOKEN)+'&src='+encodeURIComponent(v.trim())).then(function(L){
+    if(applyLists(L)){pickLink.textContent='Supplier list loaded from Drive';pick.hidden=true;try{localStorage.setItem('mjTcsLists',JSON.stringify(L))}catch(e){}ROWS.forEach(function(r){if(r.st==='ok')extract(r,r.mail)});schedule(true)}
+    else pickLink.textContent=(L&&L.error)?L.error:'Could not load from that link';
+  }).catch(function(){pickLink.textContent='Backend not reachable'});
+});
 var pick=document.getElementById('pick'),pickIn=document.getElementById('pickIn');
 pick.addEventListener('click',function(){pickIn.click()});
 pickIn.addEventListener('change',function(){
@@ -462,7 +474,10 @@ function start(){
   if(!JOB||!JOB.rows||!JOB.rows.length){stats();render();return}
   TOKEN=JOB.token||"";
   var go=function(){runAll()};
-  api("/tcs/lists?token="+encodeURIComponent(TOKEN)).then(function(L){
+  var src="";try{src=localStorage.getItem("mjTcsListSrc")||""}catch(e){}
+  api("/tcs/lists?token="+encodeURIComponent(TOKEN)+(src?"&src="+encodeURIComponent(src):"")).then(function(L){
+    pickLink.hidden=false;
+    if(L&&L.error)pickLink.title=L.error;
     if(applyLists(L)){pick.hidden=true}
     else{var c=null;try{c=JSON.parse(localStorage.getItem("mjTcsLists")||"null")}catch(e){c=null}
       if(c&&applyLists(c)){pick.hidden=false;pick.textContent="Supplier list: saved copy. Load a newer one…"}else{pick.hidden=false}}
