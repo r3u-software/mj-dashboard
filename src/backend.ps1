@@ -18,7 +18,7 @@ param(
 #  or deletes any email)
 #
 #  The dashboard page lives on GitHub Pages (HTTPS). This script runs
-#  on your PC, reads Outlook, and answers the page over HTTPS on
+#  on your PC, reads Outlook, and answers the page over plain HTTP on
 #  http://localhost:<Port>. Browsers treat localhost as a secure origin,
 #  so an HTTPS page may call it: no certificate, no Windows prompt,
 #  no admin rights.
@@ -29,7 +29,9 @@ param(
 #  - Every SyncSeconds (30) after the first scan it asks Outlook for
 #    mail that arrived since, and the page adds it without a rescan
 #  - Only the allowed dashboard origin can read from it, and every
-#    request needs the per-run token
+#    data request needs the PAIRING CODE shown in this window (other
+#    pages on the same github.io address cannot guess it) plus the
+#    per-run token
 # ==================================================================
 
 # ------------------------ SETTINGS (edit here) ---------------------
@@ -43,7 +45,7 @@ $SKIP_FOLDERS = @("Deleted Items", "Junk Email", "Junk E-mail", "Drafts", "Sent 
                   "Conflicts", "Sync Issues", "Local Failures", "Server Failures", "RSS Feeds")
 
 $CERT_SUBJECT = "CN=MJ Dashboard Local"
-$VERSION = "2.2"
+$VERSION = "2.3"
 $LOOKBACK_DAYS = 7
 # Outlook item classes that count as "email": 43 mail, 53 meeting request, 54/55/56 meeting
 # accepted/declined/tentative, 46 delivery report (bounces). Meeting invites arrive as 53, not 43.
@@ -59,6 +61,42 @@ $startedAt = Get-Date
 $token = [Guid]::NewGuid().ToString("N")
 $runId = [Guid]::NewGuid().ToString("N").Substring(0, 8)
 $allowedOrigins = @($AllowOrigin -split ',' | ForEach-Object { $_.Trim().TrimEnd('/') } | Where-Object { $_ })
+
+# ------------------------- pairing code ----------------------------
+# The browser only tells us the ORIGIN (https://r3u-software.github.io),
+# which every GitHub Pages site of that account shares. So the origin
+# check alone cannot tell the dashboard apart from those other sites.
+# A random code, shown only in this window, proves the request comes
+# from the page the user typed it into. New code on every start.
+$PAIR_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"   # no 0/O, 1/I/L: easy to read and type
+$PAIR_MAX_WRONG = 20                                    # then a new code is made (stops guessing)
+$script:pairWrong = 0
+function New-PairCode {
+    $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    $b = New-Object byte[] 1
+    $sb = New-Object System.Text.StringBuilder
+    $limit = 256 - (256 % $PAIR_ALPHABET.Length)
+    while ($sb.Length -lt 8) {
+        $rng.GetBytes($b)
+        if ($b[0] -ge $limit) { continue }
+        [void]$sb.Append($PAIR_ALPHABET[$b[0] % $PAIR_ALPHABET.Length])
+    }
+    $rng.Dispose()
+    return $sb.ToString()
+}
+function Normalize-Pair([string]$s) { return ([string]$s).ToUpperInvariant() -replace '[^A-Z0-9]', '' }
+function Show-PairCode([string]$note) {
+    $shown = $script:pairCode.Substring(0, 4) + "-" + $script:pairCode.Substring(4)
+    Write-Host ""
+    Write-Host "  ============================================="
+    if ($note) { Write-Host ("  " + $note) }
+    Write-Host ("  PAIRING CODE:   " + $shown)
+    Write-Host "  Type this code in the dashboard page when it asks."
+    Write-Host "  Do not share it. It changes every time you start this."
+    Write-Host "  ============================================="
+    Write-Host ""
+}
+$script:pairCode = New-PairCode
 
 $status = [ordered]@{
     state     = "starting"
@@ -114,6 +152,15 @@ function Rows-ToJson($list) {
     }
     [void]$sb.Append(']')
     return $sb.ToString()
+}
+
+# Spreadsheet apps run a cell that starts with = + - @ (or tab / CR) as a
+# formula, so an email subject like "=HYPERLINK(...)" could do harm when the
+# CSV is opened. A leading apostrophe makes it plain text.
+function Csv-Safe($v) {
+    $t = [string]$v
+    if ($t -match '^[=+\-@\t\r]') { return "'" + $t }
+    return $t
 }
 
 # ------------------------ certificate (no admin) -------------------
@@ -223,7 +270,7 @@ function Route-Request($ssl, [string]$method, [string]$target, $hdr) {
     if ($method -ne "GET") { Send-Resp $ssl 405 "Method Not Allowed" "text/plain" "" ""; return }
 
     if ($path -eq "/" -and -not $origin) {
-        Send-Resp $ssl 200 "OK" "text/html" "<!doctype html><title>MJ Dashboard backend</title><body style='font-family:Segoe UI,sans-serif;padding:32px'><h2>MJ Dashboard backend is running</h2><p>The certificate is trusted - this page loaded over HTTPS without a warning. Go back to the dashboard.</p></body>" ""
+        Send-Resp $ssl 200 "OK" "text/html" "<!doctype html><title>MJ Dashboard backend</title><body style='font-family:Segoe UI,sans-serif;padding:32px'><h2>MJ Dashboard backend is running</h2><p>Go back to the dashboard tab. If it asks for a pairing code, copy it from the black MJ Dashboard backend window.</p></body>" ""
         return
     }
     if ($path -eq "/ping") {
@@ -232,6 +279,22 @@ function Route-Request($ssl, [string]$method, [string]$target, $hdr) {
     }
     if ($allowedOrigins -notcontains $origin) {
         Send-Resp $ssl 403 "Forbidden" $json '{"error":"origin not allowed"}' ""
+        return
+    }
+    # every data endpoint (status, rows, new, open) needs the pairing code
+    $given = Normalize-Pair ([string]$q["pair"])
+    if ($given -ne $script:pairCode) {
+        $err = "pair-required"
+        if ($given) {
+            $err = "pair-wrong"
+            $script:pairWrong++
+            if ($script:pairWrong -ge $PAIR_MAX_WRONG) {
+                $script:pairWrong = 0
+                $script:pairCode = New-PairCode
+                Show-PairCode "Too many wrong codes were tried, so here is a NEW code."
+            }
+        }
+        Send-Resp $ssl 401 "Unauthorized" $json ('{"error":"' + $err + '","runId":"' + $runId + '"}') $origin
         return
     }
     if ($path -eq "/status") {
@@ -541,7 +604,7 @@ if (-not $Demo) {
     $ns = $ol.GetNamespace("MAPI")
 }
 
-# 3. HTTPS server (before the scan, so the page can show live progress)
+# 3. local web server (before the scan, so the page can show live progress)
 try {
     $l = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Loopback, $Port)
     $l.Start()
@@ -551,6 +614,7 @@ try {
     exit 1
 }
 Write-Host ("Listening on " + $(if ($script:cert) { "https" } else { "http" }) + "://localhost:$Port (this PC only)")
+Show-PairCode ""
 
 # 4. open the hosted dashboard
 if ($DashboardUrl -and -not $NoBrowser) { try { Start-Process $DashboardUrl } catch { } }
@@ -650,7 +714,7 @@ try {
     $csvName = ""
     if (-not $Demo -and $sorted.Count -gt 0) {
         $csvName = "EmailSubjects_" + (Get-Date -Format "yyyyMMdd_HHmmss") + ".csv"
-        try { $sorted | Select-Object Subject, SenderName, SenderEmail, Received, Mailbox, Folder, EntryID | Export-Csv -Path (Join-Path $CsvFolder $csvName) -NoTypeInformation -Encoding UTF8 }
+        try { $sorted | Select-Object @{n='Subject';e={Csv-Safe $_.Subject}}, @{n='SenderName';e={Csv-Safe $_.SenderName}}, @{n='SenderEmail';e={Csv-Safe $_.SenderEmail}}, Received, @{n='Mailbox';e={Csv-Safe $_.Mailbox}}, @{n='Folder';e={Csv-Safe $_.Folder}}, EntryID | Export-Csv -Path (Join-Path $CsvFolder $csvName) -NoTypeInformation -Encoding UTF8 }
         catch { $csvName = ""; Write-Host ("Could not save the CSV: " + $_.Exception.Message) }
     }
     $status.csv = $csvName
@@ -668,6 +732,7 @@ try {
     Write-Host ""
     Write-Host "Keep this window open: the dashboard reads from it, 'Open in Outlook' uses it,"
     Write-Host "and it checks for new mail every $SyncSeconds seconds. Close it (or press Ctrl+C) when finished."
+    Show-PairCode "Dashboard asking for a code? Use this one:"
 
     # ---- serve + auto-refresh until the window is closed ----
     $script:lastSync = if ($script:lastSync) { $script:lastSync } else { Get-Date }

@@ -9,6 +9,12 @@ Read this before re-discussing anything. Code notes are in `CLAUDE.md`.
 - Only the Pages origin may read (CORS + Origin check), plus a per-run token. Safari blocks http-localhost; Chrome/Edge/Firefox are fine. Chrome may show a one-time "local network access" prompt - the user must allow it.
 - Page detects the backend by polling `/status`; if the backend restarts (new `runId`) the page reloads itself.
 
+## Pairing code (decided 2026-12-12)
+- The origin check alone was not enough: every GitHub Pages site of r3u-software shares the origin `https://r3u-software.github.io`, and `/status` handed the token to that origin, so any of those sites could read the mail list or call `/open`.
+- Fix: the backend makes a random 8-character code at start (shown in its window only); every data request must carry it. The page asks for it once per backend start. 20 wrong tries make a new code (stops guessing). Other people will run the tool too, so the code must stay simple to type: no 0/O or 1/I/L, dash and case ignored.
+- The code is kept in sessionStorage only, never localStorage (localStorage is shared by every site on the github.io origin).
+- The full fix for the shared origin would be a custom domain or a separate GitHub account for this page; not done.
+
 ## Auto-sync (decided + bugs already found - do not re-introduce)
 - Every 30 s after the first full scan; new mail is added without a rescan and a toast shows the count.
 - BUG 1: filtering by "received since last check" misses mail Outlook downloads late (it keeps the old ReceivedTime). Now: when a folder's item count changes, re-read newest-first for 7 days and keep unseen EntryIDs.
