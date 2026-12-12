@@ -563,7 +563,7 @@ function Ocr-Png([byte[]]$png) {
 
 # One page or picture -> @{cap, src (small JPEG for the viewer), ocr (text read from it), ft}
 function Pack-Image($img, [string]$cap, [string]$ft) {
-    if ($img.Width -lt 300 -or $img.Height -lt 120) { return $null }
+    if ($img.Width -lt 120 -or $img.Height -lt 40 -or ($img.Width * $img.Height) -lt 25000) { $script:tcsSmall++; return $null }
     $w = [int]$img.Width; $h = [int]$img.Height
     $max = 9000
     if ($script:ocrEngine) { try { $max = [Math]::Min(9000, [int][Windows.Media.Ocr.OcrEngine]::MaxImageDimension - 10) } catch { } }
@@ -702,6 +702,48 @@ function Read-DocxText([string]$path) {
     } finally { $zip.Dispose() }
 }
 
+# attachments of a mail (and, one level down, of mails attached to it): pictures, PDF, TIF, Excel, Word, text, attached .msg
+function Read-MailAttachments($atts, [string]$dir, $pics, $texts, $notes, $names, [int]$depth) {
+    $n = 0
+    foreach ($att in $atts) {
+        $n++
+        $name = ""
+        try { $name = [string]$att.FileName } catch { continue }
+        if (-not $name) { continue }
+        if ($depth -eq 0) { [void]$names.Add($name) } else { [void]$names.Add("   inside attached mail: " + $name) }
+        $atype = 1
+        try { $atype = [int]$att.Type } catch { }
+        if ($atype -eq 5 -and [IO.Path]::GetExtension($name).ToLower() -ne '.msg') { $name = $name + ".msg" }   # attached Outlook item
+        $safe = ("d" + $depth + "_" + $n.ToString("00") + "_" + ($name -replace '[^\w\.\- ]', '_'))
+        $fp = Join-Path $dir $safe
+        try { $att.SaveAsFile($fp) } catch { [void]$notes.Add("$name could not be saved from Outlook."); continue }
+        $ext = [IO.Path]::GetExtension($name).ToLower()
+        if ($ext -in @('.png', '.jpg', '.jpeg', '.gif', '.bmp', '.tif', '.tiff', '.pdf')) {
+            Read-PictureFile $fp $name $pics $notes
+        } elseif ($ext -in @('.txt', '.csv', '.log', '.eml')) {
+            $t = [IO.File]::ReadAllText($fp); if ($t.Length -gt 20000) { $t = $t.Substring(0, 20000) }
+            [void]$texts.Add([PSCustomObject]@{ cap = $name; ft = "TXT"; text = $t })
+        } elseif ($ext -eq '.xlsx') {
+            try { $t = Read-XlsxText $fp; if ($t.Length -gt 20000) { $t = $t.Substring(0, 20000) }; [void]$texts.Add([PSCustomObject]@{ cap = $name; ft = "XLS"; text = $t }) } catch { [void]$notes.Add("$name could not be read.") }
+        } elseif ($ext -eq '.docx') {
+            try { $t = Read-DocxText $fp; if ($t.Length -gt 20000) { $t = $t.Substring(0, 20000) }; [void]$texts.Add([PSCustomObject]@{ cap = $name; ft = "DOC"; text = $t }) } catch { [void]$notes.Add("$name could not be read.") }
+        } elseif ($ext -in @('.xls', '.doc')) {
+            [void]$notes.Add("$name is an old Office format. Save it as .xlsx or .docx to read it here.")
+        } elseif ($ext -eq '.msg' -and $depth -lt 2) {
+            $inner = $null
+            try { $inner = $script:ns.OpenSharedItem($fp) } catch { $inner = $null }
+            if ($inner) {
+                try {
+                    $bt = [string]$inner.Body; if ($bt.Length -gt 20000) { $bt = $bt.Substring(0, 20000) }
+                    [void]$texts.Add([PSCustomObject]@{ cap = ("Attached mail: " + [string]$inner.Subject); ft = "MSG"; text = ($inner.Subject + "`n" + $bt) })
+                    Read-MailAttachments $inner.Attachments $dir $pics $texts $notes $names ($depth + 1)
+                } catch { }
+                try { $inner.Close(1) } catch { }
+            } else { [void]$notes.Add("$name (an attached email) could not be opened.") }
+        }
+    }
+}
+
 function Get-TcsMail([string]$id, [string]$mb) {
     $res = @{ ok = $false; msg = "Could not read this email." }
     $dir = Join-Path $env:TEMP ("MJ_Dashboard\tcs_" + [Guid]::NewGuid().ToString("N").Substring(0, 8))
@@ -739,31 +781,9 @@ function Get-TcsMail([string]$id, [string]$mb) {
             $from = [string]$item.SenderName
             try { $when = $item.ReceivedTime.ToString("dd MMM yyyy HH:mm") } catch { }
             $body = [string]$item.Body
-            $n = 0
-            foreach ($att in $item.Attachments) {
-                $n++
-                $name = ""
-                try { $name = [string]$att.FileName } catch { continue }
-                if (-not $name) { continue }
-                [void]$names.Add($name)
-                try { if ([int]$att.Type -ne 1) { continue } } catch { }
-                $safe = ($n.ToString("00") + "_" + ($name -replace '[^\w\.\- ]', '_'))
-                $fp = Join-Path $dir $safe
-                try { $att.SaveAsFile($fp) } catch { continue }
-                $ext = [IO.Path]::GetExtension($name).ToLower()
-                if ($ext -in @('.png', '.jpg', '.jpeg', '.gif', '.bmp', '.tif', '.tiff', '.pdf')) {
-                    Read-PictureFile $fp $name $pics $notes
-                } elseif ($ext -in @('.txt', '.csv', '.log', '.eml')) {
-                    $t = [IO.File]::ReadAllText($fp); if ($t.Length -gt 20000) { $t = $t.Substring(0, 20000) }
-                    [void]$texts.Add([PSCustomObject]@{ cap = $name; ft = "TXT"; text = $t })
-                } elseif ($ext -eq '.xlsx') {
-                    try { $t = Read-XlsxText $fp; if ($t.Length -gt 20000) { $t = $t.Substring(0, 20000) }; [void]$texts.Add([PSCustomObject]@{ cap = $name; ft = "XLS"; text = $t }) } catch { [void]$notes.Add("$name could not be read.") }
-                } elseif ($ext -eq '.docx') {
-                    try { $t = Read-DocxText $fp; if ($t.Length -gt 20000) { $t = $t.Substring(0, 20000) }; [void]$texts.Add([PSCustomObject]@{ cap = $name; ft = "DOC"; text = $t }) } catch { [void]$notes.Add("$name could not be read.") }
-                } elseif ($ext -in @('.xls', '.doc')) {
-                    [void]$notes.Add("$name is an old Office format. Save it as .xlsx or .docx to read it here.")
-                }
-            }
+            $script:tcsSmall = 0
+            Read-MailAttachments $item.Attachments $dir $pics $texts $notes $names 0
+            if ($script:tcsSmall -gt 0) { [void]$notes.Add("$($script:tcsSmall) small image(s) such as logos were skipped.") }
         }
         if ($body.Length -gt 14000) { $body = $body.Substring(0, 14000) }
         $body = ($body -replace '<mailto:[^>]*>', '' -replace '<https?://[^>]*>', '' -replace '\r\n', "`n" -replace '[ \t]+\n', "`n" -replace '\n{3,}', "`n`n").Trim()

@@ -269,7 +269,7 @@ function loadListsFromFile(file){
     function grid(n){var ws=wb.getWorksheet(n),o=[];if(!ws)return o;ws.eachRow(function(r,ri){if(ri===1)return;var a=[];for(var c=1;c<=5;c++){var v=r.getCell(c).value;if(v&&typeof v==="object"&&v.result!=null)v=v.result;a.push(v==null?"":String(v))}o.push(a)});return o}
     var L={found:true,suppliers:grid("Suppliers"),resolutions:grid("Resolutions"),errors:grid("Errors"),procs:grid("TCS processors"),by:grid("Resolved by")};
     if(!L.suppliers.length)throw new Error("No Suppliers sheet in that file");
-    applyLists(L);return L})}
+    applyLists(L);try{localStorage.setItem("mjTcsLists",JSON.stringify(L))}catch(e){}return L})}
 
 function fetchRow(r){
   r.st="load";schedule();
@@ -463,7 +463,9 @@ function start(){
   TOKEN=JOB.token||"";
   var go=function(){runAll()};
   api("/tcs/lists?token="+encodeURIComponent(TOKEN)).then(function(L){
-    if(applyLists(L)){pick.hidden=true}else{pick.hidden=false}
+    if(applyLists(L)){pick.hidden=true}
+    else{var c=null;try{c=JSON.parse(localStorage.getItem("mjTcsLists")||"null")}catch(e){c=null}
+      if(c&&applyLists(c)){pick.hidden=false;pick.textContent="Supplier list: saved copy. Load a newer one…"}else{pick.hidden=false}}
   }).catch(function(){}).then(function(){stats();go()})}
 if(JOB&&JOB.rows&&ROWS.length===0){JOB.rows.forEach(function(j,i){ROWS.push(newRow(j,i))});openSet[0]=true}
 render();stats();start();
