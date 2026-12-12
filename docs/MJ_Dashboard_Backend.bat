@@ -55,6 +55,8 @@ param(
     [string]$AllowOrigin = "https://r3u-software.github.io",
     [int]$SyncSeconds = 30,
     [switch]$NoBrowser,
+    # opt-in: open the hosted dashboard on start (off by default - the page finds the backend by itself)
+    [switch]$OpenBrowser,
     # serve HTTPS with a self-signed cert instead of plain http://localhost (asks Windows once to trust it)
     [switch]$Https,
     # developer switches (not used by the .bat): fake mailbox / skip the trust-store prompt
@@ -601,8 +603,8 @@ try {
 }
 Write-Host ("Listening on " + $(if ($script:cert) { "https" } else { "http" }) + "://localhost:$Port (this PC only)")
 
-# 4. open the hosted dashboard
-if ($DashboardUrl -and -not $NoBrowser) { try { Start-Process $DashboardUrl } catch { } }
+# 4. open the hosted dashboard only if asked (-OpenBrowser); avoids a duplicate tab when started from the page
+if ($DashboardUrl -and $OpenBrowser -and -not $NoBrowser) { try { Start-Process $DashboardUrl } catch { } }
 
 try {
     if ($Demo) {

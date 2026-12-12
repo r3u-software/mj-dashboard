@@ -24,7 +24,7 @@ Read this before re-discussing anything. Code notes are in `CLAUDE.md`.
 
 ## Open items / ideas not built
 - "Start backend" button on the page via a per-user custom URL protocol (`mjdashboard://start`, registered in HKCU on the first `.bat` run, no admin). Browser shows its own confirmation each time unless the user ticks "always allow". Agreed in principle; the user asked for a visual explanation first; not built.
-- The `.bat` opens the dashboard tab every run, so a duplicate tab appears when started from the page. Options: keep (convenient from the desktop) or drop. Undecided.
+- DECIDED 2026-12-12: the `.bat` no longer opens the dashboard tab (it duplicated the tab when started from the page). `backend.ps1 -OpenBrowser` restores it. Side effect: started from the desktop, the user opens the page themselves. Not yet pushed to GitHub Pages.
 - CSV is written only for the first scan, not for synced mail.
 - Mail delivered more than 7 days late is not picked up by sync.
 - Not verified: HTTPS fallback on a locked-down machine whose policy blocks the trust prompt.
