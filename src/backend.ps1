@@ -464,7 +464,8 @@ function Open-Mail([string]$id, [string]$mb) {
 # Read-only. Pictures/PDF/TIF pages are read with the text recognition that is built into Windows
 # (no install, no admin). Attachments are saved to a temp folder, read, then deleted.
 $TCS_MAX_PAGES = 4        # pages read per PDF / TIF file
-$TCS_MAX_PICS = 14        # pictures + pages per email
+$TCS_MAX_PICS = 24        # pictures + pages per email (this email plus its earlier thread mails)
+$TCS_MAX_THREAD = 6       # earlier mails of the same thread that are searched for attachments
 $script:ocrState = $null
 $script:ocrEngine = $null
 $script:asTaskOp = $null
@@ -654,14 +655,16 @@ function Read-DocxText([string]$path) {
 }
 
 # attachments of a mail (and, one level down, of mails attached to it): pictures, PDF, TIF, Excel, Word, text, attached .msg
-function Read-MailAttachments($atts, [string]$dir, $pics, $texts, $notes, $names, [int]$depth) {
+function Read-MailAttachments($atts, [string]$dir, $pics, $texts, $notes, $names, [int]$depth, [string]$tag = "") {
     $n = 0
     foreach ($att in $atts) {
         $n++
         $name = ""
         try { $name = [string]$att.FileName } catch { continue }
         if (-not $name) { continue }
-        if ($depth -eq 0) { [void]$names.Add($name) } else { [void]$names.Add("   inside attached mail: " + $name) }
+        if ($tag) { [void]$names.Add("   " + $tag + ": " + $name) }
+        elseif ($depth -eq 0) { [void]$names.Add($name) }
+        else { [void]$names.Add("   inside attached mail: " + $name) }
         $atype = 1
         try { $atype = [int]$att.Type } catch { }
         if ($atype -eq 5 -and [IO.Path]::GetExtension($name).ToLower() -ne '.msg') { $name = $name + ".msg" }   # attached Outlook item
@@ -670,6 +673,11 @@ function Read-MailAttachments($atts, [string]$dir, $pics, $texts, $notes, $names
         try { $att.SaveAsFile($fp) } catch { [void]$notes.Add("$name could not be saved from Outlook."); continue }
         $ext = [IO.Path]::GetExtension($name).ToLower()
         if ($ext -in @('.png', '.jpg', '.jpeg', '.gif', '.bmp', '.tif', '.tiff', '.pdf')) {
+            # replies repeat the same inline pictures in every mail of a thread: read each one once
+            $hash = ""
+            try { $hash = [BitConverter]::ToString([System.Security.Cryptography.MD5]::Create().ComputeHash([IO.File]::ReadAllBytes($fp))) } catch { }
+            if ($hash -and $script:tcsSeen.ContainsKey($hash)) { $script:tcsDup++; continue }
+            if ($hash) { $script:tcsSeen[$hash] = 1 }
             Read-PictureFile $fp $name $pics $notes
         } elseif ($ext -in @('.txt', '.csv', '.log', '.eml')) {
             $t = [IO.File]::ReadAllText($fp); if ($t.Length -gt 20000) { $t = $t.Substring(0, 20000) }
@@ -687,12 +695,84 @@ function Read-MailAttachments($atts, [string]$dir, $pics, $texts, $notes, $names
                 try {
                     $bt = [string]$inner.Body; if ($bt.Length -gt 20000) { $bt = $bt.Substring(0, 20000) }
                     [void]$texts.Add([PSCustomObject]@{ cap = ("Attached mail: " + [string]$inner.Subject); ft = "MSG"; text = ($inner.Subject + "`n" + $bt) })
-                    Read-MailAttachments $inner.Attachments $dir $pics $texts $notes $names ($depth + 1)
+                    Read-MailAttachments $inner.Attachments $dir $pics $texts $notes $names ($depth + 1) $tag
                 } catch { }
                 try { $inner.Close(1) } catch { }
             } else { [void]$notes.Add("$name (an attached email) could not be opened.") }
         }
     }
+}
+
+# earlier / later mails of the same conversation (pictures and TIFs are often only on those)
+function Get-ThreadItems($item, [int]$max) {
+    $out = New-Object System.Collections.ArrayList
+    $seen = @{}
+    try { $seen[[string]$item.EntryID] = 1 } catch { }
+    $conv = $null
+    try { $conv = $item.GetConversation() } catch { $conv = $null }
+    if ($conv) {
+        try {
+            $q = New-Object System.Collections.Queue
+            foreach ($r in $conv.GetRootItems()) { $q.Enqueue($r) }
+            $guard = 0
+            while ($q.Count -gt 0 -and $guard -lt 80) {
+                $guard++
+                $it = $q.Dequeue()
+                $eid = ""; try { $eid = [string]$it.EntryID } catch { }
+                if ($eid -and -not $seen.ContainsKey($eid)) {
+                    $seen[$eid] = 1
+                    $cls = 0; try { $cls = [int]$it.Class } catch { }
+                    if ($cls -eq 43) { [void]$out.Add($it) }
+                }
+                try { foreach ($c in $conv.GetChildren($it)) { $q.Enqueue($c) } } catch { }
+            }
+        } catch { }
+    }
+    if ($out.Count -eq 0) {
+        # no conversation view on this store: look for the same topic in the mail's folder and in Sent Items
+        try {
+            $topic = [string]$item.ConversationTopic
+            if ($topic) {
+                $flt = "[ConversationTopic] = '" + $topic.Replace("'", "''") + "'"
+                $flds = New-Object System.Collections.ArrayList
+                try { [void]$flds.Add($item.Parent) } catch { }
+                try { [void]$flds.Add($item.Parent.Store.GetDefaultFolder(5)) } catch { }
+                foreach ($fld in $flds) {
+                    try {
+                        foreach ($it in $fld.Items.Restrict($flt)) {
+                            $eid = ""; try { $eid = [string]$it.EntryID } catch { }
+                            if ($eid -and -not $seen.ContainsKey($eid)) { $seen[$eid] = 1; [void]$out.Add($it) }
+                            if ($out.Count -ge 40) { break }
+                        }
+                    } catch { }
+                }
+            }
+        } catch { }
+    }
+    $withAtt = @($out | Where-Object { try { $_.Attachments.Count -gt 0 } catch { $false } })
+    $sorted = @($withAtt | Sort-Object { try { [datetime]$_.ReceivedTime } catch { try { [datetime]$_.SentOn } catch { [datetime]::MinValue } } } -Descending)
+    return @($sorted | Select-Object -First $max)
+}
+
+function Read-ThreadAttachments($item, [string]$dir, $pics, $texts, $notes, $names) {
+    $tn = 0; $tm = 0
+    try {
+        foreach ($ti in (Get-ThreadItems $item $TCS_MAX_THREAD)) {
+            if ($pics.Count -ge $TCS_MAX_PICS) { break }
+            $tn++
+            $tw = ""; try { $tw = ([datetime]$ti.ReceivedTime).ToString("dd MMM yyyy") } catch { }
+            $tt = ""; try { $tt = ([string]$ti.SenderName) } catch { }
+            $tag = "earlier mail " + $tw
+            $pb = $pics.Count; $xb = $texts.Count
+            $td = Join-Path $dir ("t" + $tn); New-Item -ItemType Directory -Force $td | Out-Null
+            try { Read-MailAttachments $ti.Attachments $td $pics $texts $notes $names 1 $tag } catch { }
+            for ($k = $pb; $k -lt $pics.Count; $k++) { $pics[$k].cap = "[" + $tag + ", " + $tt + "] " + $pics[$k].cap }
+            for ($k = $xb; $k -lt $texts.Count; $k++) { $texts[$k].cap = "[" + $tag + "] " + $texts[$k].cap }
+            if ($pics.Count -gt $pb -or $texts.Count -gt $xb) { $tm++ }
+        }
+    } catch { }
+    if ($tm -gt 0) { [void]$notes.Add("Also read the attachments of $tm other mail(s) in this thread. Their pictures are marked 'earlier mail'.") }
+    elseif ($tn -eq 0) { [void]$notes.Add("No other mail in this thread has attachments that Outlook could return.") }
 }
 
 function Get-TcsMail([string]$id, [string]$mb) {
@@ -733,8 +813,15 @@ function Get-TcsMail([string]$id, [string]$mb) {
             try { $when = $item.ReceivedTime.ToString("dd MMM yyyy HH:mm") } catch { }
             $body = [string]$item.Body
             $script:tcsSmall = 0
+            $script:tcsSeen = @{}
+            $script:tcsDup = 0
             Read-MailAttachments $item.Attachments $dir $pics $texts $notes $names 0
+            Read-ThreadAttachments $item $dir $pics $texts $notes $names
+            if ($script:tcsDup -gt 0) { [void]$notes.Add("$($script:tcsDup) repeated picture(s) from the thread were shown once.") }
             if ($script:tcsSmall -gt 0) { [void]$notes.Add("$($script:tcsSmall) small image(s) such as logos were skipped.") }
+            if ($pics.Count -ge $TCS_MAX_PICS) { [void]$notes.Add("The limit of $TCS_MAX_PICS pictures per email was reached; later pages were not read.") }
+            $lk = @([regex]::Matches($body, 'https?://[^\s>)]*(?:sharepoint\.com|1drv\.ms|onedrive\.live\.com)') | ForEach-Object { $_.Value } | Select-Object -Unique)
+            if ($lk.Count -gt 0) { [void]$notes.Add("This email links to $($lk.Count) OneDrive or SharePoint file(s) instead of attaching them. The backend cannot download links: open them in Outlook.") }
         }
         if ($body.Length -gt 14000) { $body = $body.Substring(0, 14000) }
         $body = ($body -replace '<mailto:[^>]*>', '' -replace '<https?://[^>]*>', '' -replace '\r\n', "`n" -replace '[ \t]+\n', "`n" -replace '\n{3,}', "`n`n").Trim()

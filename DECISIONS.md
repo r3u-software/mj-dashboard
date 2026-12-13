@@ -35,3 +35,10 @@ Read this before re-discussing anything. Code notes are in `CLAUDE.md`.
 - `tcs.html`: one editable row per email in the 2026 sheet's column order, expandable email + zoomable attachment viewer + source log, Export to Excel in the 2026 sheet layout.
 - Real supplier data lives only in the Drive xlsx on the user's PC, never in this public repo.
 - Tested against the demo backend only (-Demo draws one invoice picture). NOT yet tested against real Outlook mail, real TIF/PDF attachments, or the live GitHub Pages site.
+
+## 2026-12-13 TCS report: thread attachments and amount picking
+- Backend `/tcs/mail` now also reads the attachments of other mails in the same Outlook conversation (up to 6, newest first; `GetConversation`, with a `ConversationTopic` search in the mail's folder and Sent Items when conversation view is off). Their pictures are captioned "[earlier mail <date>, <sender>] ...".
+- The same picture repeated in several mails of a thread is shown once (MD5 of the file). Limit raised from 14 to 24 pictures per email, with a note when it is hit.
+- OneDrive / SharePoint links in the body get a note: they are links, not files, and cannot be downloaded.
+- Amount (Inv Amt): a figure that appears in both the email text and a picture wins. If the picture was read with one confusable digit wrong (8/3, 0/8, 1/7 ...) the email's figure is used and the page says so. A figure named in the email wording is next; a picture-only labelled total is last. Inv Amt always stays an orange "check" cell: it may be a price difference, not the invoice total.
+- Not verified on real Outlook mail: conversation lookup depends on the store (it can be off for PST / IMAP stores).

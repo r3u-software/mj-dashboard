@@ -222,6 +222,29 @@ function topPart(body){
   if(cut>40)b=b.slice(0,cut);
   b=b.replace(/^\s*(?:hi|hello|dear|good (?:morning|afternoon))[^\n]{0,40}\n+/i,"").replace(/\n\s*(?:thanks|thank you|regards|best regards|kind regards|cheers)[\s\S]*$/i,"");
   return b.replace(/\s+/g," ").trim()}
+/* ---- amount: prefer a figure that the email text and a picture agree on; the OCR confuses 8/3, 0/8, 1/7 ... ---- */
+var AMTG=/(?:^|[^\d.,])(\d{1,3}(?:,\d{3})+|\d{1,9})\.(\d{2})(?![\d.])/g;
+var AMTL=/(?:Recorded\s*amount|Invoice\s*total|Total\s*(?:amount\s*)?(?:due|payable)?|Amount\s*due|Balance\s*due)[^0-9\n]{0,14}(?:AUD|NZD|USD|\$)?\s*([\d,]+\.\d{2})\b/ig;
+var CONF={"8":"3069","3":"8","0":"86","6":"850","9":"84","1":"7","7":"1","5":"6","2":"7"};
+function amtKey(v){return String(v).replace(/,/g,"")}
+function amtList(t){var o=[],m,re=new RegExp(AMTG.source,"g");t=String(t||"");while((m=re.exec(t))){var v=m[1]+"."+m[2];if(o.indexOf(v)<0)o.push(v)}return o}
+function amtNear(a,b){a=amtKey(a);b=amtKey(b);if(a===b||a.length!==b.length)return false;var d=0;for(var i=0;i<a.length;i++)if(a[i]!==b[i]){if((CONF[a[i]]||"").indexOf(b[i])<0)return false;if(++d>1)return false}return d===1}
+function pickAmt(S,mail,f){
+  var top=(mail.subj||"")+"\n"+topPart(mail.body||"");
+  var em=amtList(top),all=em.length?em:amtList(mail.body||""),pc=[],seen={},i,j;
+  S.forEach(function(s){if(!s.pic)return;var re=new RegExp(AMTL.source,"ig"),m;while((m=re.exec(s.t))){var k="L"+amtKey(m[1])+"|"+s.i;if(!seen[k]){seen[k]=1;pc.push({v:m[1],s:s,lab:true})}}});
+  S.forEach(function(s){if(!s.pic)return;amtList(s.t).forEach(function(v){var k="A"+amtKey(v)+"|"+s.i;if(!seen[k]&&!seen["L"+amtKey(v)+"|"+s.i]){seen[k]=1;pc.push({v:v,s:s,lab:false})}})});
+  /* 1. the same figure in the email and in a picture */
+  for(i=0;i<pc.length;i++)for(j=0;j<all.length;j++)if(amtKey(pc[i].v)===amtKey(all[j]))return{v:all[j],label:shortCap(pc[i].s.label)+" (same figure in the email)",i:pc[i].s.i,pic:false};
+  /* 2. the picture was read with one confusable digit wrong: use the email's figure */
+  for(i=0;i<pc.length;i++)for(j=0;j<all.length;j++)if(amtNear(pc[i].v,all[j])){f.push(["Amount: the picture was read as "+pc[i].v+" but the email says "+all[j]+". Using "+all[j]+". Compare it with the picture."]);return{v:all[j],label:"Email text (picture read "+pc[i].v+")",i:pc[i].s.i,pic:false}}
+  /* 3. a figure named in the email wording */
+  var lb=top.match(/(?:amount|total|PPV|discrepancy|difference|price|value)[^0-9\n]{0,30}-?\$?\s*(\d{1,3}(?:,\d{3})+\.\d{2}|\d+\.\d{2})(?![\d.])/i);
+  if(lb){f.push(["Amount "+lb[1]+" comes from the email wording and may be a price difference, not the invoice total. Check it."]);return{v:lb[1],label:"Email text",i:-1,pic:false}}
+  /* 4. a labelled total read from a picture only */
+  var pl=pc.filter(function(x){return x.lab})[0];
+  if(pl){f.push(["Amount "+pl.v+" was read from a picture only and no figure in the email matches it. Digits may be wrong."]);return{v:pl.v,label:pl.s.label,i:pl.s.i,pic:true}}
+  return null}
 function extract(row,mail){
   var d=row.d,S=srcList(mail),src={},ck=[],f=[],fromPic=false;
   function put(k,hit,label,picsFirst){
@@ -234,7 +257,7 @@ function extract(row,mail){
   var po=find(S,RX.po,true),rr=find(S,RX.rr,true);
   if(po||rr){d.po=(po?po.v:"")+(po&&rr?" / ":"")+(rr?"RR "+rr.v:"");var h=po||rr;src.po=[h.s.label,h.s.i];if(h.s.pic){ck.push("po");fromPic=true}}
   put("cur",find(S,RX.cur,true));
-  var am=find(S,RX.amt,true);if(am){d.amt=am.v;src.amt=[am.s.label,am.s.i];ck.push("amt");fromPic=true}
+  var am=pickAmt(S,mail,f);if(am){d.amt=am.v;src.amt=[am.label,am.i];ck.push("amt");if(am.pic)fromPic=true}
   var idt=find(S,RX.invDate,true);if(idt){var iv=toIso(idt.v);if(iv){d.invDate=iv;src.invDate=[idt.s.label,idt.s.i];if(idt.s.pic)ck.push("invDate")}}
   var pr=find(S,RX.proc,true);if(pr){d.proc=pr.v.toUpperCase();src.proc=[pr.s.label,pr.s.i];ck.push("proc");fromPic=true}
   else{var low=(mail.body||"").toLowerCase();Object.keys(PROCN).some(function(n){if(n.length>3&&new RegExp("\\b"+n+"\\b").test(low)){d.proc=PROCN[n];src.proc=["Email text (name)",-1];return true}return false})}
