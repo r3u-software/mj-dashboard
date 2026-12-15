@@ -81,6 +81,8 @@
   a.dlbtn{display:inline-flex;align-items:center;gap:7px;font-size:13px;color:var(--text);background:var(--card2);border:1px solid var(--line);border-radius:10px;padding:7px 12px;text-decoration:none;transition:border-color .15s}
   a.dlbtn:hover{border-color:var(--accent)}
   a.dlbtn.primary{background:linear-gradient(135deg,var(--accent),var(--accent2));border-color:transparent;color:var(--on-accent);font-weight:600;box-shadow:var(--glow)}
+  button.dlbtn{display:inline-flex;align-items:center;font:inherit;font-size:14px;font-weight:600;border:1px solid transparent;border-radius:10px;padding:9px 16px;cursor:pointer;color:var(--on-accent);background:linear-gradient(135deg,var(--accent),var(--accent2));box-shadow:var(--glow)}
+  #lPairIn{color:var(--text);border-color:var(--line)}
   .tools{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
   .conn{display:inline-flex;align-items:center;gap:7px;font-size:12.5px;color:var(--muted)}
   .conn i{width:8px;height:8px;border-radius:50%;background:var(--faint)}
@@ -325,6 +327,14 @@
           <div style="margin-top:10px"><a class="dlbtn primary" href="MJ_Dashboard_Backend.bat" download>&#11015; Download backend (.bat)</a></div>
           <div style="margin-top:8px;opacity:.85">Already running? Use Chrome or Edge, and allow the browser's one-time "local network access" prompt if it appears.</div>
         </div>
+        <form class="warn" id="lPair" hidden autocomplete="off">
+          <div id="lPairMsg">The backend is running. Type the pairing code shown in its black window.</div>
+          <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+            <input id="lPairIn" maxlength="12" spellcheck="false" autocapitalize="characters" placeholder="ABCD-EFGH" aria-label="Pairing code" style="font:inherit;font-size:18px;letter-spacing:2px;text-transform:uppercase;padding:8px 12px;border-radius:10px;border:1px solid var(--line,#888);background:transparent;color:inherit;width:11em">
+            <button type="submit" class="dlbtn">Connect</button>
+          </div>
+          <div style="margin-top:8px;opacity:.85">This keeps other websites from reading your mail list. A new code is shown each time you start the backend.</div>
+        </form>
         <div class="ltip">Read-only. Nothing in your mailbox is changed. Keep the backend window open.</div>
       </section>
     </div>
@@ -470,6 +480,11 @@ window.CATEGORY_RULES=[
   var fails=0;
   var BACKEND="http://localhost:47615";
   var runId="",token="",syncSeq=0,syncFails=0,syncTimer=null,toastTimer=null;
+  /* pairing code: typed once per backend start, kept only in this tab (sessionStorage), never in localStorage,
+     because every site on r3u-software.github.io shares localStorage */
+  var pair="";
+  try{pair=sessionStorage.getItem("mjPair")||""}catch(e){}
+  var pairFromStore=!!pair;
   var lastStatus=null,firstRender=true,toolbarBuilt=false;
   var model={cats:[],sel:-1,full:[],all:[],from:"",to:"",marked:{},gran:"day",sendScope:"all"};
   var STOP={};
@@ -662,13 +677,39 @@ window.CATEGORY_RULES=[
     });
   }
 
-  /* ---------------- local backend (HTTPS on this PC) ---------------- */
+  /* ---------------- local backend (http://localhost on this PC) ---------------- */
   function api(path){
-    return fetch(BACKEND+path,{cache:"no-store"}).then(function(r){
+    var url=BACKEND+path+(path.indexOf("?")<0?"?":"&")+"pair="+encodeURIComponent(pair);
+    return fetch(url,{cache:"no-store"}).then(function(r){
+      if(r.status===401){return r.json().then(function(d){var e=new Error("pair");e.pair=(d&&d.error)||"pair-required";throw e})}
       if(!r.ok)throw new Error("HTTP "+r.status);
       return r.json();
     });
   }
+  function setPair(v){
+    pair=v;
+    try{if(v)sessionStorage.setItem("mjPair",v);else sessionStorage.removeItem("mjPair")}catch(e){}
+  }
+  /* backend answered but wants the pairing code: show the box and stop polling until the user types it */
+  function askPair(kind){
+    $("lHint").hidden=true;
+    $("lPair").hidden=false;
+    $("lPairMsg").textContent=kind==="pair-wrong"
+      ?"That code did not match. Check the black backend window (the code changes each time it starts) and try again."
+      :"The backend is running. Type the pairing code shown in its black window.";
+    setConn(false,"Waiting for the pairing code");
+    var i=$("lPairIn");i.value="";try{i.focus()}catch(e){}
+  }
+  $("lPair").addEventListener("submit",function(ev){
+    ev.preventDefault();
+    var v=$("lPairIn").value.toUpperCase().replace(/[^A-Z0-9]/g,"");
+    if(!v)return;
+    setPair(v);pairFromStore=false;
+    $("lPair").hidden=true;
+    fails=0;
+    setConn(false,"Checking the code...");
+    poll();
+  });
   function setConn(on,text){
     var c=$("conn");c.className="conn "+(on?"on":"off");
     $("connTxt").textContent=text;
@@ -685,6 +726,7 @@ window.CATEGORY_RULES=[
       fails=0;
       if(runId&&s.runId!==runId){location.reload();return}
       runId=s.runId;token=s.token;
+      $("lPair").hidden=true;
       setConn(true,"Connected to local backend"+(s.demo?" (demo)":""));
       if(s.state==="done"){
         return api("/rows?token="+encodeURIComponent(token)).then(function(d){
@@ -695,7 +737,15 @@ window.CATEGORY_RULES=[
       }
       var stop=handle(s);
       if(!stop)setTimeout(poll,1000);
-    }).catch(function(){
+    }).catch(function(e){
+      if(e&&e.pair){
+        var kind=e.pair;
+        /* a code saved from an earlier backend run is simply out of date: ask without saying "wrong" */
+        if(kind==="pair-wrong"&&pairFromStore)kind="pair-required";
+        if(e.pair==="pair-wrong"){setPair("");pairFromStore=false}
+        askPair(kind);
+        return;
+      }
       fails++;
       setConn(false,"Backend not found");
       if(fails>=3)$("lHint").hidden=false;
@@ -716,7 +766,9 @@ window.CATEGORY_RULES=[
       syncSeq=d.seq;
       if(d.rows&&d.rows.length)addSynced(d.rows);
       syncTimer=setTimeout(syncNow,4000);
-    }).catch(function(){
+    }).catch(function(e){
+      /* code no longer valid (backend made a new one): reload, the page will ask for the new code */
+      if(e&&e.pair){setPair("");location.reload();return}
       syncFails++;
       if(syncFails>=3)setConn(false,"Backend stopped - run it again");
       syncTimer=setTimeout(syncNow,syncFails<3?4000:8000);
@@ -1336,7 +1388,8 @@ window.CATEGORY_RULES=[
   }
 
   /* ---- CSV ---- */
-  function q(v){v=(v==null)?"":String(v);return '"'+v.replace(/"/g,'""')+'"'}
+  /* a cell starting with = + - @ (or tab/CR) runs as a formula in Excel: an apostrophe makes it plain text */
+  function q(v){v=(v==null)?"":String(v);if(/^[=+\-@\t\r]/.test(v))v="'"+v;return '"'+v.replace(/"/g,'""')+'"'}
   function toCsv(rows){
     var cols=[["Category","Category"],["Subject","Subject"],["Sender name","SenderName"],["Sender email","SenderEmail"],["Received","Received"],["Mailbox","Mailbox"],["Folder","Folder"],["Outlook ID","EntryID"]];
     var out=[cols.map(function(c){return q(c[0])}).join(",")];
