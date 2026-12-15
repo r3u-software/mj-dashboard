@@ -52,6 +52,8 @@ param(
     [int]$Port = 47615,
     [string]$CsvFolder = "",
     [string]$DashboardUrl = "",
+    # TCS report: Drive file (Anyone with the link) holding the supplier list and dropdown lists - names and numbers only, no contact details
+    [string]$TcsListLink = "https://drive.google.com/file/d/1VLJe4Em2UFbEsio8qmE_vjocnWr6dTIs/view",
     [string]$AllowOrigin = "https://r3u-software.github.io",
     [int]$SyncSeconds = 30,
     [switch]$NoBrowser,
@@ -985,7 +987,7 @@ function Get-TcsLists([string]$src) {
     $path = $null
     if ($src) { $path = Get-DriveList $src }
     if (-not $path) {
-        # default link: a one-line text file "TCS list link.txt" (the Drive file link) next to the .bat, so the link never goes to the public repo
+        # optional override: a one-line text file "TCS list link.txt" (a Drive file link) next to the .bat
         $lcs = @($cands | Where-Object { $_ } | ForEach-Object { Join-Path (Split-Path $_ -Parent) "TCS list link.txt" } | Select-Object -Unique)
         $lf = $lcs | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
         if ($lf) {
@@ -994,6 +996,7 @@ function Get-TcsLists([string]$src) {
             if ($ln) { $path = Get-DriveList ([string]$ln).Trim() }
         }
     }
+    if (-not $path -and $TcsListLink) { $path = Get-DriveList $TcsListLink }   # built-in default
     if (-not $path) { $path = $cands | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } | Select-Object -First 1 }
     if (-not $path) {
         $why = $script:driveErr

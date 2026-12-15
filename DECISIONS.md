@@ -46,3 +46,7 @@ Read this before re-discussing anything. Code notes are in `CLAUDE.md`.
 ## 2026-12-13 TCS supplier list: default link kept out of the public repo
 - The Drive file link is NOT put in the public page. The backend looks for a one-line text file `TCS list link.txt` (lines starting with # are ignored) in the same places it looks for `TCS Lookup Lists.xlsx` (the .bat folder, a "TCS Processing Error" folder, the Drive for desktop folder, Downloads).
 - Order: link pasted on the page > `TCS list link.txt` > a local copy of the .xlsx. A bad or offline link falls back to the local copy.
+
+## 2026-12-13 TCS supplier list: link built in (user's decision)
+- The user accepted that the Drive file link is public in the repo and the .bat: the file holds supplier numbers and names only (no emails, no notes) and the tool's users have no access to the contacts. ackend.ps1 has the link as the default of `-TcsListLink`.
+- Order now: link pasted on the page > `TCS list link.txt` next to the .bat (optional override) > built-in link > a local copy of the .xlsx.
