@@ -984,8 +984,22 @@ function Get-TcsLists([string]$src) {
     $cands += (Join-Path $env:USERPROFILE ("Downloads\" + $name))
     $path = $null
     if ($src) { $path = Get-DriveList $src }
+    if (-not $path) {
+        # default link: a one-line text file "TCS list link.txt" (the Drive file link) next to the .bat, so the link never goes to the public repo
+        $lcs = @($cands | Where-Object { $_ } | ForEach-Object { Join-Path (Split-Path $_ -Parent) "TCS list link.txt" } | Select-Object -Unique)
+        $lf = $lcs | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+        if ($lf) {
+            $ln = $null
+            try { $ln = Get-Content -LiteralPath $lf -ErrorAction Stop | Where-Object { $_ -and $_.Trim() -and -not $_.Trim().StartsWith('#') } | Select-Object -First 1 } catch { }
+            if ($ln) { $path = Get-DriveList ([string]$ln).Trim() }
+        }
+    }
     if (-not $path) { $path = $cands | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } | Select-Object -First 1 }
-    if (-not $path) { return '{"found":false,"error":' + (Json-Str $script:driveErr) + '}' }
+    if (-not $path) {
+        $why = $script:driveErr
+        if (-not $why) { $why = "No supplier list found. Save a text file named 'TCS list link.txt' next to the .bat with the Drive file link on one line, or press 'Supplier list: Drive link...'." }
+        return '{"found":false,"error":' + (Json-Str $why) + '}'
+    }
     try {
         $g = Read-XlsxGrid $path @("Suppliers", "Resolutions", "Errors", "TCS processors", "Resolved by")
         $sb = New-Object System.Text.StringBuilder

@@ -42,3 +42,7 @@ Read this before re-discussing anything. Code notes are in `CLAUDE.md`.
 - OneDrive / SharePoint links in the body get a note: they are links, not files, and cannot be downloaded.
 - Amount (Inv Amt): a figure that appears in both the email text and a picture wins. If the picture was read with one confusable digit wrong (8/3, 0/8, 1/7 ...) the email's figure is used and the page says so. A figure named in the email wording is next; a picture-only labelled total is last. Inv Amt always stays an orange "check" cell: it may be a price difference, not the invoice total.
 - Not verified on real Outlook mail: conversation lookup depends on the store (it can be off for PST / IMAP stores).
+
+## 2026-12-13 TCS supplier list: default link kept out of the public repo
+- The Drive file link is NOT put in the public page. The backend looks for a one-line text file `TCS list link.txt` (lines starting with # are ignored) in the same places it looks for `TCS Lookup Lists.xlsx` (the .bat folder, a "TCS Processing Error" folder, the Drive for desktop folder, Downloads).
+- Order: link pasted on the page > `TCS list link.txt` > a local copy of the .xlsx. A bad or offline link falls back to the local copy.
